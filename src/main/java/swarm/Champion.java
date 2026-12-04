@@ -15,8 +15,9 @@ abstract class Champion {
     final String[] abil = new String[4];
     final String[] abilDesc = new String[4];
     final float[] cd = new float[4], cdMax = new float[4];
-    float baseHp = 100, baseSpeed = 6.5f;
+    float baseHp = 100, baseSpeed = 6.5f, baseArmor = 0;
     float atkTimer, anim;
+    String passive = null;
     /** Bu şampiyonu oynayan oyuncu. */
     Player me;
 
@@ -41,7 +42,15 @@ abstract class Champion {
 
     void tryCast(Game g, int slot) {
         if (cd[slot] > 0) return;
-        if (cast(g, slot)) cd[slot] = effCd(slot);
+        if (cast(g, slot)) {
+            cd[slot] = effCd(slot);
+            if (cdMax[slot] >= 2) castBonus();
+        }
+    }
+
+    /** Odak MAX: yetenek kullanınca kısa hızlanma (anlık silah değiştirme gibi ucuz yetenekler hariç). */
+    void castBonus() {
+        if (me != null && me.castHaste) me.hasteT = 2f;
     }
 
     /** Oyuncunun bekleme süresi azaltmasıyla gerçek bekleme süresi. */

@@ -19,6 +19,15 @@ final class Player {
     float dmgMult = 1, asMult = 1, cdMult = 1, area = 1, pickup = 3.2f, armor = 0, crit = 0.05f;
     int projBonus = 0;
     float shield, shieldT, dr, drT, buffSpeed, buffAs, hurtFlash, lastHit = -99;
+    float invulnT, dashT, dashVx, dashVz, hasteT;
+
+    // stat MAX ödülleri ve yeni pasifler
+    boolean critBoom, secondChance, lowRegen, autoMagnet, castHaste;
+    float critMult = 2, moveDR, thorns, lifesteal, lsBudget, lsCapMult = 1, xpMult = 1, projRange = 1, magnetT;
+    int pierceBonus, extraChoice;
+
+    // yeni genel silah zamanlayıcıları
+    float hilalT = 1, meteorT = 2, lanceT = 1.5f, thornPulseT, freezeT = 2.5f;
 
     // girdi: yerel oyuncuda klavye/fare, uzak oyuncuda ağdan gelir
     float inMx, inMz, mouseX, mouseZ;
@@ -41,11 +50,17 @@ final class Player {
     // istemci tarafı ağ hedefi (yumuşatma)
     float netX, netZ;
 
-    float moveSpeed() { return speed * (1 + buffSpeed); }
+    float moveSpeed() { return speed * (1 + buffSpeed + (hasteT > 0 ? 0.25f : 0)); }
 
     void heal(float a) { hp = Math.min(maxHp, hp + a); }
 
     int lvl(String id) { return ups.getOrDefault(id, 0); }
+
+    /** Yükseltme maksimum seviyede mi (evrim/MAX ödülü aktif). */
+    boolean maxed(String id) {
+        Upgrade u = upIndex.get(id);
+        return u != null && lvl(id) >= u.max;
+    }
 
     String displayName() { return label + " " + (champ != null ? champ.name : ""); }
 }

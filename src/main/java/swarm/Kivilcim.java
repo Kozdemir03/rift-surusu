@@ -31,6 +31,7 @@ final class Kivilcim extends Champion {
         abilDesc[1] = "Kısa hazırlıktan sonra fareye doğru her şeyi delen elektrik ışını; vurduklarını %60 yavaşlatır.";
         abil[2] = "Alev Çiğneyiciler";
         abilDesc[2] = "Fare noktasına 3 tuzak atar. Düşman basınca patlar, hasar verir ve kökler.";
+        passive = "Coşku!: belli sayıda öldürmede ya da elit öldürünce büyük hız ve saldırı hızı patlaması.";
         abil[3] = "Süper Mega Ölüm Roketi";
         abilDesc[3] = "Fare yönüne dev roket. İlk çarptığında patlar; ne kadar uzağa giderse o kadar çok hasar.";
         cdMax[0] = 0.8f; cdMax[1] = 6f; cdMax[2] = 11f; cdMax[3] = 40f;
@@ -58,8 +59,10 @@ final class Kivilcim extends Champion {
         }
 
         if (!rocketMode && lastShot < 0.35f) spin += dt * (14 + stacks * 8);
+        boolean powEvo = me.maxed("j_pow");
+        if (powEvo) stacks = maxStacks; // Ölüm Çanı: hız hiç düşmez
 
-        float as = p.asMult * (1 + p.buffAs) * (rocketMode ? 1f : 1f + 0.35f * stacks);
+        float as = p.asMult * (1 + p.buffAs) * (rocketMode ? 1f : 1f + 0.35f * stacks) * (powEvo && !rocketMode ? 1.25f : 1f);
         atkTimer -= dt * as;
         if (atkTimer <= 0) {
             float range = rocketMode ? 17 : 13;
@@ -73,7 +76,8 @@ final class Kivilcim extends Champion {
     private void fire(Game g) {
         Player p = me;
         float dx = p.aimX - p.x, dz = p.aimZ - p.z;
-        int n = 1 + p.projBonus;
+        boolean powEvo = me.maxed("j_pow");
+        int n = 1 + p.projBonus + (powEvo && !rocketMode ? 1 : 0);
         lastShot = 0;
         for (int i = 0; i < n; i++) {
             float[] d = dir(dx, dz, spreadOffset(i, 0.14f));
@@ -81,9 +85,11 @@ final class Kivilcim extends Champion {
                 Projectile pr = g.shoot(me, ProjKind.ROCKET, p.x, p.z, d[0], d[1], 21, rocketDmg, 18, 0.35f, TEAL);
                 pr.splash = rocketSplash * p.area;
                 pr.y = 1.4f;
+                pr.cluster = me.maxed("j_fish");
             } else {
                 Projectile pr = g.shoot(me, ProjKind.BULLET, p.x, p.z, d[0], d[1], 30, minigunDmg, 14, 0.25f, PINK);
                 pr.knock = 1.5f;
+                if (powEvo) pr.pierce += 1;
             }
         }
         if (!rocketMode) {
@@ -113,7 +119,7 @@ final class Kivilcim extends Champion {
                     for (int i = 0; i < n; i++) {
                         float[] d = dir(dx, dz, spreadOffset(i, 0.18f));
                         Projectile pr = g.shoot(me, ProjKind.ZAP, me.x, me.z, d[0], d[1], 55, zapDmg, 34, 0.7f, 0x7ff9ff);
-                        pr.pierce = 999;
+                        pr.pierce += 999;
                         pr.slow = 0.6f;
                         pr.slowT = 2f;
                         pr.mark = true;
@@ -211,8 +217,10 @@ final class Kivilcim extends Champion {
     @Override
     List<Upgrade> special() {
         return List.of(
-                new Upgrade("j_pow", "Pow-Pow Hızlandırıcı", "Minigun +1 hız yükü taşır ve +2 hasar.", 3, 0xffff4fa3, g -> { maxStacks++; minigunDmg += 2; }),
-                new Upgrade("j_fish", "Köpekbalığı Füzesi", "Roket patlama alanı +%30, roket hasarı +%20.", 3, 0xff2fb39a, g -> { rocketSplash *= 1.3f; rocketDmg *= 1.2f; }),
+                new Upgrade("j_pow", "Pow-Pow Hızlandırıcı", "Minigun +1 hız yükü taşır ve +2 hasar.", 5, 0xffff4fa3, g -> { maxStacks++; minigunDmg += 2; })
+                        .evo("Ölüm Çanı", "Minigun hiç yavaşlamadan kesintisiz en hızlı ateş eder, +1 mermi, +%25 hız, mermiler deler."),
+                new Upgrade("j_fish", "Köpekbalığı Füzesi", "Roket patlama alanı +%20, roket hasarı +%20.", 5, 0xff2fb39a, g -> { rocketSplash *= 1.2f; rocketDmg *= 1.2f; })
+                        .evo("Balık Sürüsü", "Her roket patlayınca 3 mini rokete ayrılır."),
                 new Upgrade("j_chomp", "Daha Çok Çiğneyici", "Alev Çiğneyiciler +2 tuzak atar.", 3, 0xffff8a3a, g -> chompers += 2),
                 new Upgrade("j_zap", "Süper Zap", "Zap! yelpaze şeklinde +2 ışın atar, hasar +%25.", 2, 0xff7ff9ff, g -> { zapExtra++; zapDmg *= 1.25f; }),
                 new Upgrade("j_mega", "Mega Ölüm", "Roket bekleme süresi -%25, hasar +%35.", 3, 0xffd8344a, g -> { cdMax[3] *= 0.75f; megaDmg *= 1.35f; }),

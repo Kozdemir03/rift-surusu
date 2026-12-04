@@ -12,7 +12,7 @@ final class DemirMuhafiz extends Champion {
 
     float spinT, spinTick, spinAngle, swingAnim, empT;
     boolean empowered;
-    float spinDur = 3f, spinRadius = 3.2f, spinDmg = 15, atkDmg = 30, atkRange = 3.8f, execPct = 0.3f, shieldAmt = 60, regenMult = 1;
+    float spinDur = 3f, spinRadius = 3.2f, spinDmg = 22, atkDmg = 40, atkRange = 3.8f, execPct = 0.3f, shieldAmt = 90, regenMult = 1, ultDmg = 300;
     private final Matrix4f b2 = new Matrix4f();
 
     DemirMuhafiz() {
@@ -28,8 +28,10 @@ final class DemirMuhafiz extends Champion {
         abil[3] = "Kraliyet Adaleti";
         abilDesc[3] = "Fare noktasına gökten dev kılıç düşer. Büyük alan hasarı; canı %30'un altındaki düşmanları infaz eder.";
         cdMax[0] = 7f; cdMax[1] = 14f; cdMax[2] = 9f; cdMax[3] = 35f;
-        baseHp = 150;
-        baseSpeed = 6.2f;
+        baseHp = 220;
+        baseSpeed = 6.3f;
+        baseArmor = 0.12f;
+        passive = "Kararlılık: 4 sn hasar almazsan saniyede canının %2'si yenilenir. Doğuştan %12 zırh.";
     }
 
     @Override
@@ -50,7 +52,15 @@ final class DemirMuhafiz extends Champion {
             if (spinTick <= 0) {
                 spinTick = 0.22f;
                 float rad = spinRadius * p.area;
-                g.aoe(me, p.x, p.z, rad, spinDmg, e -> g.knock(e, p.x, p.z, 3));
+                boolean spinEvo = me.maxed("g_spin");
+                g.aoe(me, p.x, p.z, rad, spinDmg * (spinEvo ? 1.5f : 1f), e -> g.knock(e, p.x, p.z, spinEvo ? -2 : 3));
+                if (spinEvo) { // Ebedi Yargı: çevredekileri içeri çeker
+                    g.near(p.x, p.z, rad + 3, g.tmpBuf);
+                    for (Enemy e : g.tmpBuf) {
+                        float dx = e.x - p.x, dz = e.z - p.z, d = (float) Math.hypot(dx, dz);
+                        if (!e.dead && d > rad * 0.6f && d < rad + 2.5f) g.knock(e, p.x, p.z, -5);
+                    }
+                }
                 for (int i = 0; i < 6; i++) {
                     double a = g.rng.nextDouble() * Math.PI * 2;
                     g.spark(p.x + (float) Math.cos(a) * rad * 0.8f, 1.0f, p.z + (float) Math.sin(a) * rad * 0.8f, i % 2 == 0 ? STEEL : GOLD);
@@ -97,6 +107,12 @@ final class DemirMuhafiz extends Champion {
             float sx = p.x + (float) Math.sin(a) * range * 0.85f, sz = p.z + (float) Math.cos(a) * range * 0.85f;
             g.spark(sx, 1.0f, sz, emp ? GOLD : STEEL);
         }
+        if (me.maxed("g_blade")) { // Kral Kılıcı
+            Projectile w = g.shoot(me, ProjKind.SWORDWAVE, p.x, p.z, (float) Math.sin(ang), (float) Math.cos(ang), 22, dmg * 0.6f, 12, 1.2f, 0xffe08a);
+            w.pierce += 9999;
+            w.knock = 4;
+            w.y = 1.0f;
+        }
         if (emp) {
             g.shake(0.2f);
             g.ringFx(p.x, p.z, 0.5f, range, 0.25f, GOLD);
@@ -141,7 +157,7 @@ final class DemirMuhafiz extends Champion {
                 g.swords.add(s);
                 g.telegraph(x, z, 4.5f * p.area, 0.45f, 0xe0b23a, () -> {
                     float rad = 4.5f * me.area;
-                    g.aoe(me, x, z, rad, 220, e -> {
+                    g.aoe(me, x, z, rad, ultDmg, e -> {
                         if (!e.dead && e.kind != EnemyKind.BOSS && e.hp < e.maxHp * execPct) g.execute(me, e);
                         else g.knock(e, x, z, 10);
                     });
@@ -188,10 +204,12 @@ final class DemirMuhafiz extends Champion {
     @Override
     List<Upgrade> special() {
         return List.of(
-                new Upgrade("g_spin", "Dönen Yargı", "Yargı 1 sn daha uzun sürer, alanı +%15, hasarı +%20.", 3, 0xffd8e0ea, g -> { spinDur += 1; spinRadius *= 1.15f; spinDmg *= 1.2f; }),
-                new Upgrade("g_blade", "Keskin Kılıç", "Kılıç darbesi hasarı +%25, menzil +%10.", 3, 0xffb8c2cc, g -> { atkDmg *= 1.25f; atkRange *= 1.1f; }),
+                new Upgrade("g_spin", "Dönen Yargı", "Yargı 0.6 sn daha uzun sürer, alanı +%10, hasarı +%15.", 5, 0xffd8e0ea, g -> { spinDur += 0.6f; spinRadius *= 1.1f; spinDmg *= 1.15f; })
+                        .evo("Ebedi Yargı", "Dönerken çevredeki düşmanları içine çeker, +%50 dönme hasarı, +2 sn süre.", p -> spinDur += 2),
+                new Upgrade("g_blade", "Keskin Kılıç", "Kılıç darbesi hasarı +%20, menzil +%6.", 5, 0xffb8c2cc, g -> { atkDmg *= 1.2f; atkRange *= 1.06f; })
+                        .evo("Kral Kılıcı", "Her kılıç darbesi ileri doğru her şeyi delen bir kılıç dalgası fırlatır."),
                 new Upgrade("g_shield", "Kalın Zırh", "Cesaret kalkanı +50 ve bekleme süresi -%20.", 2, 0xffe0b23a, g -> { shieldAmt += 50; cdMax[1] *= 0.8f; }),
-                new Upgrade("g_ult", "Krallık Adaleti", "İnfaz eşiği +%10, Kraliyet Adaleti bekleme -%20.", 2, 0xff4a78d8, g -> { execPct += 0.1f; cdMax[3] *= 0.8f; }),
+                new Upgrade("g_ult", "Krallık Adaleti", "İnfaz eşiği +%10, Kraliyet Adaleti bekleme -%20, hasar +%25.", 2, 0xff4a78d8, g -> { execPct += 0.1f; cdMax[3] *= 0.8f; ultDmg *= 1.25f; }),
                 new Upgrade("g_regen", "Sarsılmaz", "Pasif can yenilenmesi 2 katına çıkar.", 1, 0xff5ad17a, g -> regenMult *= 2)
         );
     }

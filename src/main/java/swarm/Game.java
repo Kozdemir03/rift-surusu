@@ -19,11 +19,25 @@ import static org.lwjgl.system.MemoryUtil.NULL;
 
 public final class Game {
     static final float ARENA = 80f;
-    static final float BOSS_TIME = 480f; // 8:00
+    static final float BOSS_TIME = 900f; // 15:00
     static final float REVIVE_TIME = 3f, REVIVE_RANGE = 2.6f;
     static final int FOG = 0x0d1220;
-    static final int MAX_ENEMIES = 450;
+    static final int MAX_ENEMIES = 500;
+
+    /** Yeni düşman türlerinin oyuna girdiği anlar (faz tablosu). */
+    record Unlock(float t, EnemyKind kind, String hint) { }
+
+    static final Unlock[] UNLOCKS = {
+            new Unlock(35, EnemyKind.RUNNER, "hızlı ama kırılgan"),
+            new Unlock(80, EnemyKind.BRUTE, "yakınındaysan yere vurur, canı azalınca öfkelenir"),
+            new Unlock(120, EnemyKind.SPITTER, "uzaktan mermi atar"),
+            new Unlock(210, EnemyKind.GUARDIAN, "yanındaki düşmanlar %50 az hasar alır, önce onu indir"),
+            new Unlock(300, EnemyKind.BOMBER, "yanına gelince fitili yanar, hemen uzaklaş"),
+            new Unlock(420, EnemyKind.CHARGER, "kırmızı çizgi hücum yolu, yana kaç"),
+            new Unlock(540, EnemyKind.SPLITTER, "ölünce 3 yavruya bölünür"),
+            new Unlock(660, EnemyKind.RIFTMAGE, "ayağının altına yarık açar, minyon çağırır")};
     static final String[] KEYS = {"Q", "E", "R", "F"};
+    static final int NCHAMP = 4;
     static final int[] CAST_KEYS = {GLFW_KEY_Q, GLFW_KEY_E, GLFW_KEY_R, GLFW_KEY_F};
 
     enum State { MENU, LOBBY, PLAY, LEVELUP, PAUSE, DEAD, WIN }
@@ -65,6 +79,8 @@ public final class Game {
     final ArrayList<FallingSword> swords = new ArrayList<>();
     final ArrayList<Prop> props = new ArrayList<>();
     final ArrayList<FxEvent> fxEvents = new ArrayList<>();
+    final ArrayList<Enemy> spawnQueue = new ArrayList<>(), guardians = new ArrayList<>();
+    int phaseShown;
 
     float time, spawnAcc, nextElite, nextWave;
     int kills, gameId, nextEnemyId = 1, nextProjId = 1;
@@ -141,7 +157,7 @@ public final class Game {
     }
 
     void initLogic() {
-        previews = new Champion[]{create(0), create(1), create(2)};
+        previews = new Champion[]{create(0), create(1), create(2), create(3)};
         for (int i = 0; i < grid.length; i++) grid[i] = new ArrayList<>();
         genProps();
     }
@@ -150,6 +166,7 @@ public final class Game {
         return switch (i) {
             case 0 -> new Kivilcim();
             case 1 -> new DemirMuhafiz();
+            case 3 -> new Ruzgargul();
             default -> new Lumina();
         };
     }
@@ -191,6 +208,7 @@ public final class Game {
         p.champ = create(champIdx).bind(p);
         p.maxHp = p.hp = p.champ.baseHp;
         p.speed = p.champ.baseSpeed;
+        p.armor = p.champ.baseArmor;
         for (Upgrade u : Upgrade.generic()) p.upIndex.put(u.id, u);
         for (Upgrade u : p.champ.special()) p.upIndex.put(u.id, u);
         return p;
@@ -283,7 +301,7 @@ public final class Game {
         gameId = (gameId + 1) & 0x7f;
         state = State.PLAY;
         in.textMode = false;
-        banner(players.size() > 1 ? "Birlikte hayatta kalın! 8:00'de Void Titanı uyanır." : "Hayatta kal! 8:00'de Void Titanı uyanır.", 4f, 0xffffffff);
+        banner(players.size() > 1 ? "Birlikte hayatta kalın! 15:00'te Void Titanı uyanır." : "Hayatta kal! 15:00'te Void Titanı uyanır.", 4f, 0xffffffff);
     }
 
     /** İstemci: host yeni koşu başlattı. */
@@ -297,6 +315,7 @@ public final class Game {
         enemies.clear(); projectiles.clear(); orbs.clear(); particles.clear(); rings.clear(); texts.clear();
         traps.clear(); zones.clear(); beams.clear(); timed.clear(); telegraphs.clear(); swords.clear(); fxEvents.clear();
         time = 0; kills = 0; spawnAcc = 0; nextElite = 60; nextWave = 35; bossSpawned = false; boss = null;
+        spawnQueue.clear(); guardians.clear(); phaseShown = 0;
         bossAliveNet = false;
         teamLevel = 1; teamXp = 0; xpNext = xpFor(1); pendingLevels = 0; pickRound = 0; endTimer = 0;
         camX = player.x;
@@ -312,7 +331,17 @@ public final class Game {
         if (state == State.PLAY && allDown()) state = State.DEAD;
     }
 
-    static float xpFor(int lvl) { return 6 + lvl * 5 + lvl * lvl * 0.35f; }
+    static float xpFor(int lvl) { return 6 + lvl * 5 + lvl * lvl * 0.4f; }
+
+    // ------------------------------------------------------------------ zamanla güçlenme (t = dakika)
+    /** Can: başta yavaş, geç oyunda hızlanır. 8:00 → ×4.6, 15:00 → ×8.9 */
+    float hpScale() { float m = time / 60f; return 1 + 0.35f * m + 0.012f * m * m; }
+
+    /** Hasar: 15:00 → ×3.5 */
+    float dmgScale() { return 1 + time / 360f; }
+
+    /** Hız: 7:30'da ×1.25 tavanına ulaşır. */
+    float spdScale() { return 1 + Math.min(0.25f, time / 1800f); }
 
     boolean allDown() {
         for (Player p : players) if (!p.downed) return false;
@@ -351,13 +380,14 @@ public final class Game {
     }
 
     private void updateMenu() {
-        if (in.hit(GLFW_KEY_LEFT) || in.hit(GLFW_KEY_A)) menuSel = (menuSel + 2) % 3;
-        if (in.hit(GLFW_KEY_RIGHT) || in.hit(GLFW_KEY_D)) menuSel = (menuSel + 1) % 3;
+        if (in.hit(GLFW_KEY_LEFT) || in.hit(GLFW_KEY_A)) menuSel = (menuSel + NCHAMP - 1) % NCHAMP;
+        if (in.hit(GLFW_KEY_RIGHT) || in.hit(GLFW_KEY_D)) menuSel = (menuSel + 1) % NCHAMP;
         if (in.hit(GLFW_KEY_1)) menuSel = 0;
         if (in.hit(GLFW_KEY_2)) menuSel = 1;
         if (in.hit(GLFW_KEY_3)) menuSel = 2;
+        if (in.hit(GLFW_KEY_4)) menuSel = 3;
         if (in.click(GLFW_MOUSE_BUTTON_LEFT)) {
-            for (int i = 0; i < 3; i++) if (inside(tabRect(i))) menuSel = i;
+            for (int i = 0; i < NCHAMP; i++) if (inside(tabRect(i))) menuSel = i;
             for (int i = 0; i < 3; i++) {
                 if (!inside(modeRect(i))) continue;
                 if (i == 0) startSolo(menuSel);
@@ -500,6 +530,7 @@ public final class Game {
         updateRevive(dt);
         updateFx(dt);
         cleanup();
+        flushSpawns();
         if (endTimer > 0) {
             endTimer -= dt;
             if (endTimer <= 0) state = State.WIN;
@@ -540,14 +571,32 @@ public final class Game {
         if (p.shieldT > 0) { p.shieldT -= dt; if (p.shieldT <= 0) p.shield = 0; }
         if (p.drT > 0) p.drT -= dt;
         if (p.hurtFlash > 0) p.hurtFlash -= dt;
+        if (p.invulnT > 0) p.invulnT -= dt;
+        if (p.hasteT > 0) p.hasteT -= dt;
+        float lsCap = p.maxHp * 0.05f * p.lsCapMult; // can çalma: saniyede en fazla maks. canın %5'i
+        p.lsBudget = Math.min(lsCap, p.lsBudget + lsCap * dt);
+        if (p.autoMagnet) {
+            p.magnetT -= dt;
+            if (p.magnetT <= 0) {
+                p.magnetT = 20;
+                for (Orb o : orbs) if (o.type == Orb.XP) o.magnet = true;
+            }
+        }
         p.moving = false;
-        if (p.downed) { p.moveQueue.clear(); return; }
-        if (p.local) move(p, p.inMx, p.inMz, dt);
+        if (p.downed) { p.moveQueue.clear(); p.dashT = 0; return; }
+        if (p.dashT > 0) { // atılma: girdiyi yok sayar
+            float st = Math.min(dt, p.dashT);
+            p.dashT -= dt;
+            p.x = clampA(p.x + p.dashVx * st);
+            p.z = clampA(p.z + p.dashVz * st);
+            p.moving = true;
+            p.moveQueue.clear();
+        } else if (p.local) move(p, p.inMx, p.inMz, dt);
         else {
             float[] m;
             while ((m = p.moveQueue.poll()) != null) move(p, m[0], m[1], m[2]);
         }
-        p.heal(p.regen * dt);
+        p.heal(p.regen * (p.lowRegen && p.hp < p.maxHp * 0.35f ? 3 : 1) * dt);
     }
 
     private final float[] mv = new float[2];
@@ -583,29 +632,41 @@ public final class Game {
     // ------------------------------------------------------------------ doğurma
     private void spawnLogic(float dt) {
         int n = Math.max(1, players.size());
-        float rate = Math.min(13f + 4 * (n - 1), (0.9f + time / 28f) * (1 + 0.6f * (n - 1)));
+        float rate = Math.min(15f + 4 * (n - 1), (0.9f + time / 45f) * (1 + 0.6f * (n - 1)));
         if (boss != null && !boss.dead) rate *= 0.45f;
         spawnAcc += dt * rate;
         while (spawnAcc >= 1) {
             spawnAcc -= 1;
-            if (enemies.size() < MAX_ENEMIES) spawnAround(pickKind(), false);
+            if (enemies.size() + spawnQueue.size() < MAX_ENEMIES) spawnAround(pickKind(), false);
+        }
+        while (phaseShown < UNLOCKS.length && time >= UNLOCKS[phaseShown].t()) {
+            Unlock u = UNLOCKS[phaseShown++];
+            banner("YENİ TEHDİT: " + u.kind().label + " — " + u.hint(), 4f, 0xffffb347);
         }
         if (time >= nextElite) {
             nextElite += 60;
-            for (int i = 0; i < (n + 1) / 2; i++)
-                spawnAround(time > 200 && rng.nextBoolean() ? EnemyKind.SPITTER : EnemyKind.BRUTE, true);
+            int cnt = ((n + 1) / 2) * (time >= 600 ? 2 : 1);
+            for (int i = 0; i < cnt; i++) spawnAround(eliteKind(), true);
             banner("Elit düşman yaklaşıyor!", 2.5f, 0xffffd84a);
         }
         if (time >= nextWave) {
             nextWave += 50;
             Player a = randomAlive();
-            int cnt = (int) Math.min(70, 20 + time / 10);
-            EnemyKind k = time > 120 && rng.nextBoolean() ? EnemyKind.RUNNER : EnemyKind.MINION;
+            int cnt = (int) Math.min(80, 20 + time / 15);
+            float roll = rng.nextFloat();
+            int type = time < 120 ? 0 : (time >= 300 && roll < 0.3f ? 2 : (time >= 540 && roll < 0.55f ? 3 : (rng.nextBoolean() ? 1 : 0)));
+            if (type == 2) cnt /= 2; // bombacı dalgası
             for (int i = 0; i < cnt; i++) {
                 double ang = i * Math.PI * 2 / cnt;
+                EnemyKind k = switch (type) {
+                    case 1 -> EnemyKind.RUNNER;
+                    case 2 -> EnemyKind.BOMBER;
+                    case 3 -> i % 3 == 0 ? EnemyKind.BOMBER : EnemyKind.RUNNER;
+                    default -> EnemyKind.MINION;
+                };
                 spawnEnemy(k, false, a.x + (float) Math.cos(ang) * 21, a.z + (float) Math.sin(ang) * 21);
             }
-            banner("SÜRÜ DALGASI!", 2f, 0xffff7a5a);
+            banner(type == 2 ? "BOMBACI DALGASI!" : "SÜRÜ DALGASI!", 2f, 0xffff7a5a);
         }
         if (!bossSpawned && time >= BOSS_TIME) {
             bossSpawned = true;
@@ -613,14 +674,47 @@ public final class Game {
             banner("VOID TİTANI UYANDI!", 4f, 0xffff3a6a);
             shake(0.7f);
         }
+        flushSpawns();
     }
 
+    /** Zamana göre ağırlıklı düşman seçimi (faz tablosu). */
     private EnemyKind pickKind() {
-        float roll = rng.nextFloat();
-        if (time > 120 && roll < 0.10f) return EnemyKind.SPITTER;
-        if (time > 80 && roll < 0.22f) return EnemyKind.BRUTE;
-        if (time > 35 && roll < 0.45f) return EnemyKind.RUNNER;
+        float t = time;
+        float[] w = new float[EnemyKind.values().length];
+        w[EnemyKind.MINION.ordinal()] = Math.max(22, 50 - t / 25);
+        if (t >= 35) w[EnemyKind.RUNNER.ordinal()] = 24;
+        if (t >= 80) w[EnemyKind.BRUTE.ordinal()] = 11;
+        if (t >= 120) w[EnemyKind.SPITTER.ordinal()] = 9;
+        if (t >= 210) w[EnemyKind.GUARDIAN.ordinal()] = 4;
+        if (t >= 300) w[EnemyKind.BOMBER.ordinal()] = 8;
+        if (t >= 420) w[EnemyKind.CHARGER.ordinal()] = 6;
+        if (t >= 540) w[EnemyKind.SPLITTER.ordinal()] = 5;
+        if (t >= 660) w[EnemyKind.RIFTMAGE.ordinal()] = 3.5f;
+        float sum = 0;
+        for (float x : w) sum += x;
+        float roll = rng.nextFloat() * sum;
+        for (EnemyKind k : EnemyKind.values()) {
+            roll -= w[k.ordinal()];
+            if (roll < 0) return k;
+        }
         return EnemyKind.MINION;
+    }
+
+    private EnemyKind eliteKind() {
+        List<EnemyKind> o = new ArrayList<>(List.of(EnemyKind.BRUTE));
+        if (time > 200) o.add(EnemyKind.SPITTER);
+        if (time >= 210) o.add(EnemyKind.GUARDIAN);
+        if (time >= 420) o.add(EnemyKind.CHARGER);
+        if (time >= 540) o.add(EnemyKind.SPLITTER);
+        if (time >= 660) o.add(EnemyKind.RIFTMAGE);
+        return o.get(rng.nextInt(o.size()));
+    }
+
+    /** Döngü sırasında doğanlar kuyrukta bekler, burada listeye katılır. */
+    private void flushSpawns() {
+        if (spawnQueue.isEmpty()) return;
+        enemies.addAll(spawnQueue);
+        spawnQueue.clear();
     }
 
     Enemy spawnAround(EnemyKind k, boolean elite) {
@@ -640,16 +734,17 @@ public final class Game {
         e.kind = k;
         e.x = clampA(x);
         e.z = clampA(z);
-        float hpS = (1 + time / 60f * 0.55f) * (1 + 0.35f * (n - 1));
+        float hpS = hpScale() * (1 + 0.35f * (n - 1));
         e.maxHp = e.hp = k == EnemyKind.BOSS ? k.hp * (1 + teamLevel * 0.03f) * (1 + 0.6f * (n - 1)) : k.hp * hpS * (elite ? 10 : 1);
-        e.speed = k.speed * (0.9f + rng.nextFloat() * 0.2f) * (1 + Math.min(0.25f, time / 900f)) * (elite ? 0.9f : 1f);
-        e.dmg = k.dmg * (1 + time / 240f) * (elite ? 1.6f : 1f);
+        e.speed = k.speed * (0.9f + rng.nextFloat() * 0.2f) * spdScale() * (elite ? 0.9f : 1f);
+        e.dmg = k.dmg * dmgScale() * (elite ? 1.6f : 1f);
         e.radius = k.radius * (elite ? 1.4f : 1f);
         e.xp = elite ? 25 : k.xp;
         e.elite = elite;
         e.atkCd = 1;
         e.anim = rng.nextFloat() * 10;
-        enemies.add(e);
+        e.bossT = k == EnemyKind.BOSS ? 3f : 1 + rng.nextFloat() * 2;
+        spawnQueue.add(e);
         return e;
     }
 
@@ -687,6 +782,9 @@ public final class Game {
 
     // ------------------------------------------------------------------ düşmanlar
     private void updateEnemies(float dt) {
+        flushSpawns();
+        guardians.clear();
+        for (Enemy g0 : enemies) if (!g0.dead && g0.kind == EnemyKind.GUARDIAN) guardians.add(g0);
         for (int i = 0; i < enemies.size(); i++) {
             final Enemy e = enemies.get(i);
             if (e.dead) continue;
@@ -696,6 +794,8 @@ public final class Game {
             if (e.slowT > 0) e.slowT -= dt; else e.slow = 0;
             if (e.rootT > 0) e.rootT -= dt;
             if (e.markT > 0) e.markT -= dt;
+            if (e.markA > 0) e.markA -= dt;
+            if (e.markB > 0) e.markB -= dt;
             if (e.bladeCd > 0) e.bladeCd -= dt;
             if (e.windT > 0) e.windT -= dt;
             e.atkCd -= dt;
@@ -726,7 +826,11 @@ public final class Game {
                     if (rng.nextFloat() < 0.6f) trail(e.x, 0.5f, e.z, 0xb04aff);
                 }
                 bossAI(e, dt);
+            } else if (enemyAI(e, p, dist, nx, nz, spd, dt)) {
+                mvx = mvOut[0];
+                mvz = mvOut[1];
             }
+            if (e.dead) continue; // bombacı patladı
 
             float sx = 0, sz = 0;
             near(e.x, e.z, e.radius + 2.8f, sepBuf);
@@ -756,12 +860,126 @@ public final class Game {
                 float d = (float) Math.sqrt(d2) + 1e-4f;
                 e.x = p.x + ddx / d * pr;
                 e.z = p.z + ddz / d * pr;
-                if (e.atkCd <= 0 && e.kind != EnemyKind.SPITTER) {
+                if (e.atkCd <= 0 && e.kind != EnemyKind.SPITTER && e.kind != EnemyKind.BOMBER) {
                     e.atkCd = 0.9f;
                     hurtPlayer(p, e.chargeT > 0 ? e.dmg * 1.5f : e.dmg);
+                    float th = Weapons.contactThorns(p);
+                    if (th > 0 && !p.downed) damage(p, e, th, false);
                 }
             }
         }
+    }
+
+    private final float[] mvOut = new float[2];
+
+    private boolean mv(float x, float z) {
+        mvOut[0] = x;
+        mvOut[1] = z;
+        return true;
+    }
+
+    /** Özel davranışlı düşmanlar. true dönerse hareket mvOut'tan alınır. */
+    private boolean enemyAI(Enemy e, Player p, float dist, float nx, float nz, float spd, float dt) {
+        switch (e.kind) {
+            case BRUTE -> { // yere vurma + öfke
+                e.bossT -= dt;
+                float rage = e.hp < e.maxHp * 0.5f ? 1.45f : 1f;
+                if (e.windT > 0) return mv(0, 0);
+                if (dist < 3.8f && e.bossT <= 0 && e.rootT <= 0) {
+                    e.bossT = rage > 1 ? 2.6f : 3.6f;
+                    e.windT = 0.75f;
+                    final float r = 3.4f * (e.elite ? 1.3f : 1f);
+                    telegraph(e.x, e.z, r, 0.75f, 0xff5a2a, () -> {
+                        if (e.dead) return;
+                        for (Player q : players) {
+                            if (q.downed) continue;
+                            float dx = q.x - e.x, dz = q.z - e.z, rr = r + 0.4f;
+                            if (dx * dx + dz * dz < rr * rr) {
+                                hurtPlayer(q, e.dmg * 1.4f);
+                                float d = (float) Math.sqrt(dx * dx + dz * dz) + 1e-3f;
+                                q.x = clampA(q.x + dx / d * 2.2f);
+                                q.z = clampA(q.z + dz / d * 2.2f);
+                            }
+                        }
+                        explosion(e.x, e.z, r, 0xff5a2a);
+                        shake(0.25f);
+                    });
+                    return mv(0, 0);
+                }
+                return mv(nx * spd * rage, nz * spd * rage);
+            }
+            case BOMBER -> { // yaklaşır, fitil yakar, patlar
+                if (e.fuse > 0) {
+                    e.fuse -= dt;
+                    e.windT = Math.max(e.windT, 0.05f);
+                    if (e.fuse <= 0) bomberBlast(e);
+                    return mv(0, 0);
+                }
+                if (dist < 2.3f && e.rootT <= 0) {
+                    e.fuse = 0.8f;
+                    e.windT = 0.8f;
+                    return mv(0, 0);
+                }
+                return false;
+            }
+            case CHARGER -> { // durur, nişan alır (kırmızı çizgi), hücum eder
+                e.bossT -= dt;
+                if (e.chargeT > 0) {
+                    e.chargeT -= dt;
+                    e.face = (float) Math.atan2(e.cdx, e.cdz);
+                    if (rng.nextFloat() < 0.5f) trail(e.x, 0.4f, e.z, 0xff5a3a);
+                    return mv(e.cdx * 19, e.cdz * 19);
+                }
+                if (e.fuse > 0) {
+                    e.fuse -= dt;
+                    e.windT = Math.max(e.fuse, 0.05f);
+                    e.face = (float) Math.atan2(e.cdx, e.cdz);
+                    if (e.fuse <= 0) e.chargeT = 0.75f;
+                    return mv(0, 0);
+                }
+                if (dist < 13 && e.bossT <= 0 && e.rootT <= 0) {
+                    e.bossT = 4.5f;
+                    e.fuse = 0.9f;
+                    e.windT = 0.9f;
+                    e.cdx = nx;
+                    e.cdz = nz;
+                    e.face = (float) Math.atan2(nx, nz);
+                    return mv(0, 0);
+                }
+                return false;
+            }
+            case RIFTMAGE -> { // mesafe korur, oyuncunun altına yarık açar, minyon çağırır
+                e.bossT -= dt;
+                if (e.bossT <= 0 && dist < 16 && e.rootT <= 0) {
+                    e.bossT = 3.6f;
+                    e.bossPhase++;
+                    final float tx = p.x, tz = p.z, r = 2.4f, dmg = e.dmg * 1.5f;
+                    telegraph(tx, tz, r, 1.0f, 0xd04aff, () -> {
+                        for (Player q : players)
+                            if (!q.downed && Math.hypot(q.x - tx, q.z - tz) < r + 0.3f) hurtPlayer(q, dmg);
+                        explosion(tx, tz, r, 0xb04aff);
+                    });
+                    if (e.bossPhase % 3 == 0)
+                        for (int k = 0; k < 2; k++) spawnEnemy(EnemyKind.MINION, false, e.x + (k == 0 ? -1.5f : 1.5f), e.z);
+                }
+                if (dist < 9) return mv(-nx * spd * 0.7f, -nz * spd * 0.7f);
+                if (dist < 14) return mv(-nz * spd * 0.5f, nx * spd * 0.5f);
+                return false;
+            }
+            default -> { return false; }
+        }
+    }
+
+    private void bomberBlast(Enemy e) {
+        float r = 2.8f * (e.elite ? 1.4f : 1f);
+        for (Player q : players) {
+            if (q.downed) continue;
+            float dx = q.x - e.x, dz = q.z - e.z, rr = r + 0.4f;
+            if (dx * dx + dz * dz < rr * rr) hurtPlayer(q, e.dmg);
+        }
+        explosion(e.x, e.z, r, 0xff6a2a);
+        shake(0.3f);
+        e.dead = true; // kendini patlattı: tecrübe vermez
     }
 
     private void bossAI(Enemy e, float dt) {
@@ -769,7 +987,7 @@ public final class Game {
         if (e.bossT > 0) return;
         e.bossPhase = (e.bossPhase + 1) % 3;
         e.bossT = 3.4f;
-        float dmgS = 1 + time / 240f;
+        float dmgS = dmgScale();
         switch (e.bossPhase) {
             case 0 -> { // her canlı oyuncuya yere çarpma
                 int i = 0;
@@ -823,9 +1041,10 @@ public final class Game {
     }
 
     void hurtPlayer(Player p, float amt) {
-        if (state != State.PLAY || p.downed) return;
+        if (state != State.PLAY || p.downed || p.invulnT > 0) return;
         amt *= 1 - Math.min(0.6f, p.armor);
         if (p.drT > 0) amt *= 1 - p.dr;
+        if (p.moving && p.moveDR > 0) amt *= 1 - p.moveDR;
         if (p.shield > 0) {
             float a = Math.min(p.shield, amt);
             p.shield -= a;
@@ -836,6 +1055,15 @@ public final class Game {
         p.hurtFlash = 0.15f;
         p.lastHit = time;
         shakeFor(p, 0.18f);
+        Weapons.onHurt(this, p);
+        if (p.hp <= 0 && p.secondChance) { // Dayanıklılık MAX
+            p.secondChance = false;
+            p.hp = p.maxHp * 0.5f;
+            p.invulnT = 2f;
+            ringFx(p.x, p.z, 0.5f, 4f, 0.6f, 0x5ad17a);
+            banner(p.displayName() + " — İkinci Şans!", 2.5f, 0xff5ad17a);
+            return;
+        }
         if (p.hp <= 0) {
             p.hp = 0;
             p.downed = true;
@@ -881,11 +1109,41 @@ public final class Game {
         if (e.dead) return;
         float critCh = owner != null ? owner.crit : 0, mult = owner != null ? owner.dmgMult : 1;
         boolean crit = canCrit && rng.nextFloat() < critCh;
-        float d = amt * mult * (crit ? 2f : 1f);
+        float d = amt * mult * (crit ? (owner != null ? owner.critMult : 2f) : 1f);
+        if (e.kind != EnemyKind.GUARDIAN && shielded(e)) d *= 0.5f;
         e.hp -= d;
+        if (owner != null && owner.lifesteal > 0 && owner.lsBudget > 0 && !owner.downed) {
+            float h = Math.min(owner.lsBudget, d * owner.lifesteal);
+            owner.lsBudget -= h;
+            owner.heal(h);
+        }
+        if (crit && owner != null && owner.critBoom) critBlast(owner, e.x, e.z, 1.8f * owner.area, amt * 0.5f);
         e.flash = 0.1f;
         if (showText) popText(e.x, 1.6f + e.radius, e.z, String.valueOf(Math.round(d)), crit ? 0xffffd84a : 0xffffffff, crit ? 26 : 18);
         if (e.hp <= 0) kill(owner, e);
+    }
+
+    private final ArrayList<Enemy> critBuf = new ArrayList<>();
+
+    /** Güç MAX: kritik vuruş patlaması (kritik yapamaz, zincirlenmez). */
+    private void critBlast(Player owner, float x, float z, float rad, float dmg) {
+        near(x, z, rad + 2, critBuf);
+        for (Enemy o : new ArrayList<>(critBuf)) {
+            if (o.dead) continue;
+            float dx = o.x - x, dz = o.z - z, rr = rad + o.radius * 0.5f;
+            if (dx * dx + dz * dz < rr * rr) damage(owner, o, dmg, false, false);
+        }
+        burst(x, 1, z, 5, 0xffd84a, 3);
+    }
+
+    /** Bir Muhafız'ın 5 birimlik kalkanı içinde mi. */
+    boolean shielded(Enemy e) {
+        for (Enemy g0 : guardians) {
+            if (g0.dead || g0 == e) continue;
+            float dx = g0.x - e.x, dz = g0.z - e.z;
+            if (dx * dx + dz * dz < 25) return true;
+        }
+        return false;
     }
 
     void execute(Player owner, Enemy e) {
@@ -908,6 +1166,14 @@ public final class Game {
             endTimer = 2.5f;
         } else {
             dropOrb(e.x, e.z, e.xp, Orb.XP);
+            if (e.kind == EnemyKind.SPLITTER) {
+                for (int i = 0; i < 3; i++) {
+                    double a = i * Math.PI * 2 / 3 + rng.nextFloat();
+                    Enemy s2 = spawnEnemy(EnemyKind.SPLITLING, false, e.x + (float) Math.cos(a) * 0.9f, e.z + (float) Math.sin(a) * 0.9f);
+                    s2.kx = (float) Math.cos(a) * 6;
+                    s2.kz = (float) Math.sin(a) * 6;
+                }
+            }
             if (e.elite) {
                 for (int i = 0; i < 5; i++) dropOrb(e.x + rng.nextFloat() * 2 - 1, e.z + rng.nextFloat() * 2 - 1, 6, Orb.XP);
                 dropOrb(e.x + 1, e.z, 0, Orb.HEAL);
@@ -974,9 +1240,14 @@ public final class Game {
         if (len < 1e-4f) { dx = 0; dz = 1; len = 1; }
         dx /= len;
         dz /= len;
+        if (owner != null) {
+            speed *= owner.projRange;
+            range *= owner.projRange;
+        }
         Projectile p = new Projectile();
         p.id = nextProjId++ & 0xffff;
         p.owner = owner;
+        if (owner != null) p.pierce = owner.pierceBonus;
         p.kind = k;
         p.x = x + dx * 0.6f;
         p.z = z + dz * 0.6f;
@@ -1091,69 +1362,12 @@ public final class Game {
     }
 
     // ------------------------------------------------------------------ genel silahlar (oyuncu başına)
-    float auraRadius(Player p) { return (2.6f + 0.4f * p.lvl("aura")) * p.area; }
 
     private void updateWeapons(float dt) {
-        for (Player p : players) {
-            if (p.downed) continue;
-            int bl = p.lvl("blades");
-            if (bl > 0) {
-                int n = 1 + bl;
-                float rad = 3.0f * p.area;
-                p.bladeAngle += dt * 3.2f;
-                float dmg = 10 + 5 * bl;
-                for (int k = 0; k < n; k++) {
-                    double a = p.bladeAngle + k * Math.PI * 2 / n;
-                    float bx = p.x + (float) Math.cos(a) * rad, bz = p.z + (float) Math.sin(a) * rad;
-                    near(bx, bz, 4, bladeBuf);
-                    for (Enemy e : bladeBuf) {
-                        if (e.dead || e.bladeCd > 0) continue;
-                        float dx = e.x - bx, dz = e.z - bz, rr = 0.7f + e.radius;
-                        if (dx * dx + dz * dz < rr * rr) {
-                            damage(p, e, dmg, true);
-                            e.bladeCd = 0.45f;
-                            knock(e, p.x, p.z, 4);
-                        }
-                    }
-                }
-            }
-            int cl = p.lvl("chain");
-            if (cl > 0) {
-                p.chainTimer -= dt * p.asMult;
-                if (p.chainTimer <= 0) {
-                    p.chainTimer = Math.max(0.9f, 2.6f - 0.3f * cl);
-                    Enemy cur = nearest(p.x, p.z, 14);
-                    if (cur != null) {
-                        HashSet<Enemy> hit = new HashSet<>();
-                        float px = p.x, pz = p.z, dmg = 22 + 9 * cl;
-                        int jumps = 2 + cl;
-                        for (int j = 0; j <= jumps && cur != null; j++) {
-                            lightning(px, pz, cur.x, cur.z);
-                            hit.add(cur);
-                            damage(p, cur, dmg, true);
-                            burst(cur.x, 1, cur.z, 3, 0xbfe6ff, 3);
-                            px = cur.x;
-                            pz = cur.z;
-                            cur = nearestExcluding(px, pz, 7, hit);
-                        }
-                    }
-                }
-            }
-            int au = p.lvl("aura");
-            if (au > 0) {
-                p.auraTimer -= dt;
-                if (p.auraTimer <= 0) {
-                    p.auraTimer = 0.3f;
-                    aoe(p, p.x, p.z, auraRadius(p), 3 + 2 * au, e -> {
-                        e.slow = Math.max(e.slow, 0.3f);
-                        e.slowT = Math.max(e.slowT, 0.4f);
-                    }, false);
-                }
-            }
-        }
+        for (Player p : players) if (!p.downed) Weapons.update(this, p, dt);
     }
 
-    private void lightning(float x1, float z1, float x2, float z2) {
+    void lightning(float x1, float z1, float x2, float z2) {
         Beam b = new Beam();
         b.x1 = x1; b.z1 = z1; b.x2 = x2; b.z2 = z2;
         b.width = 0.12f;
@@ -1175,14 +1389,29 @@ public final class Game {
                 p.vx *= ns / sp;
                 p.vz *= ns / sp;
             }
+            if (p.kind == ProjKind.BOOMERANG) { // menzilin sonunda sahibine geri döner
+                if (!p.returning && p.traveled >= p.range) {
+                    p.returning = true;
+                    if (p.hit != null) p.hit.clear();
+                }
+                if (p.returning) {
+                    Player o = p.owner;
+                    if (o == null || p.age > 5) { p.dead = true; continue; }
+                    float dx = o.x - p.x, dz = o.z - p.z, d = (float) Math.hypot(dx, dz);
+                    if (d < 1.0f) { p.dead = true; continue; }
+                    float sp = (float) Math.hypot(p.vx, p.vz);
+                    p.vx = dx / d * sp;
+                    p.vz = dz / d * sp;
+                }
+            }
             projectileTrail(p);
             float stepX = p.vx * dt, stepZ = p.vz * dt;
             p.x += stepX;
             p.z += stepZ;
             p.traveled += (float) Math.hypot(stepX, stepZ);
             boolean outside = Math.abs(p.x) > ARENA + 2 || Math.abs(p.z) > ARENA + 2;
-            if (p.traveled > p.range || outside) {
-                if (p.kind == ProjKind.MEGA) explodeProjectile(p);
+            if ((p.traveled > p.range && p.kind != ProjKind.BOOMERANG) || outside) {
+                if (p.kind == ProjKind.MEGA || p.kind == ProjKind.MINIROCKET) explodeProjectile(p);
                 p.dead = true;
                 continue;
             }
@@ -1221,6 +1450,14 @@ public final class Game {
         explosion(p.x, p.z, p.splash, p.kind == ProjKind.MEGA ? 0xd8344a : 0xff8ad8);
         aoe(p.owner, p.x, p.z, p.splash, dmg, null);
         p.dead = true;
+        if (p.cluster) { // Kıvılcım evrimi: Balık Sürüsü
+            for (int i = 0; i < 3; i++) {
+                double a = Math.atan2(p.vx, p.vz) + (i - 1) * 0.9;
+                Projectile m = shoot(p.owner, ProjKind.MINIROCKET, p.x, p.z, (float) Math.sin(a), (float) Math.cos(a), 16, p.dmg * 0.4f, 5, 0.3f, 0x2fb39a);
+                m.splash = p.splash * 0.6f;
+                m.y = 1.2f;
+            }
+        }
     }
 
     private void onProjHit(Projectile p, Enemy e) {
@@ -1236,6 +1473,16 @@ public final class Game {
             burst(e.x, 1.2f, e.z, 8, 0xffe08a, 4);
         }
         damage(p.owner, e, d, true);
+        if (p.split && !p.child) { // Lumina evrimi: Prizma Fırtınası
+            for (int i = 0; i < 3; i++) {
+                double a = Math.atan2(p.vx, p.vz) + (i - 1) * 0.8;
+                Projectile c = shoot(p.owner, ProjKind.ORB, e.x, e.z, (float) Math.sin(a), (float) Math.cos(a), 16, p.dmg * 0.5f, 6, 0.3f, p.color);
+                c.child = true;
+                c.y = p.y;
+                c.hit = new HashSet<>();
+                c.hit.add(e);
+            }
+        }
         if (p.slow > 0) { e.slow = Math.max(e.slow, p.slow); e.slowT = Math.max(e.slowT, p.slowT); }
         if (p.root > 0) e.rootT = Math.max(e.rootT, p.root);
         if (p.mark) e.markT = 4f;
@@ -1286,6 +1533,13 @@ public final class Game {
                 double a = rng.nextDouble() * Math.PI * 2;
                 float rr = (float) Math.sqrt(rng.nextFloat()) * zn.radius;
                 spark(zn.x + (float) Math.cos(a) * rr, 0.2f, zn.z + (float) Math.sin(a) * rr, zn.color);
+            }
+            if (zn.dps > 0) {
+                zn.tick -= dt;
+                if (zn.tick <= 0) {
+                    zn.tick = 0.5f;
+                    aoe(zn.owner, zn.x, zn.z, zn.radius, zn.dps * 0.5f, null, false);
+                }
             }
             if (zn.life <= 0) {
                 zn.dead = true;
@@ -1347,7 +1601,7 @@ public final class Game {
 
     private void collect(Player p, Orb o) {
         switch (o.type) {
-            case Orb.XP -> teamXp += o.value;
+            case Orb.XP -> teamXp += o.value * p.xpMult;
             case Orb.HEAL -> {
                 p.heal(p.maxHp * 0.3f);
                 popText(p.x, 2.4f, p.z, "+CAN", 0xff5ad17a, 24);
@@ -1443,10 +1697,7 @@ public final class Game {
     private void openLevelUp() {
         pickRound++;
         for (Player p : players) {
-            List<Upgrade> pool = new ArrayList<>();
-            for (Upgrade u : p.upIndex.values()) if (u.max < 999 && p.lvl(u.id) < u.max) pool.add(u);
-            Collections.shuffle(pool, rng);
-            p.choices = new ArrayList<>(pool.subList(0, Math.min(3, pool.size())));
+            p.choices = rollChoices(p, 3 + p.extraChoice);
             if (p.choices.isEmpty()) {
                 Upgrade f = Upgrade.fallback();
                 p.upIndex.put(f.id, f);
@@ -1459,11 +1710,48 @@ public final class Game {
         levelUpDelay = 0.3f;
     }
 
+    static final int MAX_WEAPONS = 4;
+
+    /**
+     * Kart seçimi (ağırlıklı, tekrarsız): sahip olunan yükseltmeler 3.5 kat sık çıkar ki evrime ulaşılabilsin;
+     * en fazla 4 genel silah taşınır, dolunca yeni silah önerilmez.
+     */
+    private List<Upgrade> rollChoices(Player p, int n) {
+        int weapons = 0;
+        for (String id : p.ups.keySet()) if (Upgrade.WEAPONS.contains(id)) weapons++;
+        List<Upgrade> pool = new ArrayList<>();
+        List<Float> w = new ArrayList<>();
+        for (Upgrade u : p.upIndex.values()) {
+            int lv = p.lvl(u.id);
+            if (u.max >= 999 || lv >= u.max) continue;
+            if (u.isWeapon() && lv == 0 && weapons >= MAX_WEAPONS) continue;
+            pool.add(u);
+            w.add(lv > 0 ? 3.5f : (u.isWeapon() || !Upgrade.isGeneric(u.id) ? 1.3f : 1f));
+        }
+        List<Upgrade> out = new ArrayList<>();
+        while (out.size() < n && !pool.isEmpty()) {
+            float sum = 0;
+            for (float x : w) sum += x;
+            float roll = rng.nextFloat() * sum;
+            int i = 0;
+            while (i < pool.size() - 1 && (roll -= w.get(i)) >= 0) i++;
+            out.add(pool.remove(i));
+            w.remove(i);
+        }
+        return out;
+    }
+
     void choose(Player p, int pick) {
         if (state != State.LEVELUP || p.picked || pick < 0 || pick >= p.choices.size()) return;
         Upgrade u = p.choices.get(pick);
         p.ups.merge(u.id, 1, Integer::sum);
         u.apply.accept(p);
+        if (p.lvl(u.id) == u.max && u.max < 999) {
+            if (u.onMax != null) u.onMax.accept(p);
+            banner(p.displayName() + " — " + (u.evoName != null ? "EVRİM: " + u.evoName : "MAX: " + u.name) + "!", 3f, 0xffffd84a);
+            ringFx(p.x, p.z, 0.5f, 4.5f, 0.6f, 0xffd84a);
+            burst(p.x, 1.2f, p.z, 30, 0xffd84a, 5);
+        }
         p.picked = true;
         finishPickIfDone();
     }
@@ -1482,20 +1770,21 @@ public final class Game {
         if (in.hit(GLFW_KEY_1)) pick = 0;
         if (in.hit(GLFW_KEY_2)) pick = 1;
         if (in.hit(GLFW_KEY_3)) pick = 2;
+        if (in.hit(GLFW_KEY_4)) pick = 3;
         if (in.click(GLFW_MOUSE_BUTTON_LEFT))
-            for (int i = 0; i < player.choices.size(); i++) if (inside(cardRect(i))) pick = i;
+            for (int i = 0; i < player.choices.size(); i++) if (inside(cardRect(i, player.choices.size()))) pick = i;
         if (pick < 0 || pick >= player.choices.size()) return;
         if (role == Role.CLIENT) net.clientPick(pick);
         else choose(player, pick);
     }
 
-    private float[] cardRect(int i) {
-        float cw = 330, ch = 210, gap = 30, total = 3 * cw + 2 * gap;
-        return new float[]{(winW - total) / 2 + i * (cw + gap), winH * 0.36f, cw, ch};
+    private float[] cardRect(int i, int n) {
+        float cw = n > 3 ? 290 : 330, ch = 270, gap = n > 3 ? 20 : 30, total = n * cw + (n - 1) * gap;
+        return new float[]{(winW - total) / 2 + i * (cw + gap), winH * 0.32f, cw, ch};
     }
 
     private float[] tabRect(int i) {
-        float w = 230, h = 56, gap = 20, total = 3 * w + 2 * gap;
+        float w = 210, h = 56, gap = 16, total = NCHAMP * w + (NCHAMP - 1) * gap;
         return new float[]{(winW - total) / 2 + i * (w + gap), winH - 196, w, h};
     }
 
@@ -1577,7 +1866,7 @@ public final class Game {
         for (Player p : players) {
             int au = p.lvl("aura");
             if (au <= 0 || p.downed) continue;
-            float rad = auraRadius(p);
+            float rad = Weapons.auraRadius(p);
             r.alpha = 0.10f;
             r.draw(r.disc, r.at(p.x, 0.03f, p.z).scale(rad * 2, 1, rad * 2), 0x7fd8ff, 1f);
             r.alpha = 0.45f;
@@ -1609,6 +1898,34 @@ public final class Game {
             r.alpha = 0.8f;
             r.draw(r.ring, r.at(tg.x, 0.05f, tg.z).scale(tg.radius * 2, 1, tg.radius * 2), tg.color, 1f);
             r.draw(r.disc, r.at(tg.x, 0.04f, tg.z).scale(tg.radius * 2 * k, 1, tg.radius * 2 * k), tg.color, 1f);
+        }
+        for (Enemy e : enemies) {
+            if (e.dead || !visible(e.x, e.z)) continue;
+            switch (e.kind) {
+                case GUARDIAN -> { // kalkan alanı (5 birim)
+                    r.alpha = 0.07f;
+                    r.draw(r.disc, r.at(e.x, 0.025f, e.z).scale(10, 1, 10), 0x3fa7c9, 1f);
+                    r.alpha = 0.45f;
+                    r.draw(r.ring, r.at(e.x, 0.035f, e.z).rotateY(e.anim * 0.6f).scale(10, 1, 10), 0x7fd8ff, 1f);
+                }
+                case BOMBER -> {
+                    if (e.windT > 0) {
+                        float rr = 2.8f * (e.elite ? 1.4f : 1f) * 2;
+                        r.alpha = 0.25f + 0.35f * (float) Math.abs(Math.sin(e.anim * 18));
+                        r.draw(r.disc, r.at(e.x, 0.03f, e.z).scale(rr, 1, rr), 0xff3a1a, 1f);
+                        r.alpha = 0.8f;
+                        r.draw(r.ring, r.at(e.x, 0.04f, e.z).scale(rr, 1, rr), 0xff6a2a, 1f);
+                    }
+                }
+                case CHARGER -> {
+                    if (e.windT > 0 && e.chargeT <= 0) { // hücum yolu
+                        float len = 14.5f, cx = e.x + (float) Math.sin(e.face) * len / 2, cz = e.z + (float) Math.cos(e.face) * len / 2;
+                        r.alpha = 0.22f + 0.3f * (float) Math.abs(Math.sin(e.anim * 14));
+                        r.draw(r.cube, r.at(cx, 0.03f, cz).rotateY(e.face).scale(e.radius * 2.2f, 0.02f, len), 0xff2a2a, 1f);
+                    }
+                }
+                default -> { }
+            }
         }
         for (Beam b : beams) {
             if (b.lightning || b.fired) continue;
@@ -1672,10 +1989,9 @@ public final class Game {
 
         // dönen kılıçlar
         for (Player p : players) {
-            int bl = p.lvl("blades");
-            if (bl <= 0 || p.downed) continue;
-            int n = 1 + bl;
-            float rad = 3.0f * p.area;
+            int n = Weapons.bladeCount(p);
+            if (n <= 0 || p.downed) continue;
+            float rad = Weapons.bladeRadius(this, p);
             float baseAng = role == Role.CLIENT ? menuAnim * 3.2f : p.bladeAngle;
             for (int k = 0; k < n; k++) {
                 double a = baseAng + k * Math.PI * 2 / n;
@@ -1683,6 +1999,14 @@ public final class Game {
                 r.draw(r.cube, r.at(bx, 1.0f, bz).rotateY((float) -a).scale(0.12f, 0.08f, 1.1f), 0xd8e0ea, 0.5f);
                 r.draw(r.cube, r.at(bx, 1.0f, bz).rotateY((float) -a).translate(0, 0, -0.5f).scale(0.4f, 0.1f, 0.1f), 0xe0b23a);
             }
+        }
+
+        // düşen meteorlar (Meteor silahının uyarıları)
+        for (Telegraph tg : telegraphs) {
+            if (tg.color != Weapons.METEOR_COLOR || tg.t <= 0) continue;
+            float k = tg.t / tg.max, h = 0.6f + 16 * k;
+            r.draw(r.sphere, r.at(tg.x + k * 4, h, tg.z - k * 3).scale(1.1f), 0xff7a1a, 1f);
+            r.draw(r.sphere, r.at(tg.x + k * 4 + 0.5f, h + 0.7f, tg.z - k * 3 - 0.4f).scale(0.7f), 0xffd84a, 1f);
         }
 
         // düşen dev kılıçlar
@@ -1721,12 +2045,35 @@ public final class Game {
                     r.draw(r.ring, r.at(pr.x, pr.y, pr.z).rotateY(a).rotateX(Champion.HALF_PI).rotateY(pr.age * 10).scale(1.3f), 0xe8c25a, 1f);
                 }
                 case SPIT -> r.draw(r.sphere, r.at(pr.x, pr.y, pr.z).scale(0.5f), pr.color, 0.9f);
+                case FAN -> { // dönen yelpaze
+                    for (int k = 0; k < 5; k++)
+                        r.draw(r.cube, r.at(pr.x, pr.y, pr.z).rotateY(pr.age * 22 + k * 0.45f).translate(0, 0, 0.3f).scale(0.07f, 0.04f, 0.62f), k % 2 == 0 ? 0xff3a5a : 0x2a1020, 0.6f);
+                    r.draw(r.sphere, r.at(pr.x, pr.y, pr.z).scale(0.18f), 0xffd84a, 1f);
+                }
+                case BOOMERANG -> {
+                    float s2 = pr.radius / 0.6f;
+                    r.draw(r.cube, r.at(pr.x, pr.y, pr.z).rotateY(pr.age * 20).scale(1.3f * s2, 0.07f, 0.22f * s2), pr.color, 0.6f);
+                    r.draw(r.cube, r.at(pr.x, pr.y, pr.z).rotateY(pr.age * 20 + 1.2f).scale(1.0f * s2, 0.07f, 0.18f * s2), 0xb8c2cc, 0.4f);
+                }
+                case LANCE -> {
+                    r.draw(r.cube, r.at(pr.x, pr.y, pr.z).rotateY(a).scale(0.18f, 0.18f, 2.8f), pr.color, 1f);
+                    r.draw(r.cone, r.at(pr.x, pr.y, pr.z).rotateY(a).translate(0, 0, 1.6f).rotateX(Champion.HALF_PI).scale(0.4f, 0.6f, 0.4f), 0xffffff, 1f);
+                }
+                case SWORDWAVE -> r.draw(r.cube, r.at(pr.x, pr.y, pr.z).rotateY(a).scale(2.6f, 0.12f, 0.45f), 0xffe08a, 1f);
+                case MINIROCKET -> {
+                    r.draw(r.cyl, r.at(pr.x, pr.y, pr.z).rotateY(a).rotateX(Champion.HALF_PI).scale(0.16f, 0.5f, 0.16f), pr.color, 0.2f);
+                    r.draw(r.sphere, r.at(pr.x, pr.y, pr.z).rotateY(a).translate(0, 0, 0.26f).scale(0.18f), 0xff4fa3, 0.6f);
+                }
             }
         }
 
         // kalkan balonları
         glDepthMask(false);
         for (Player p : players) {
+            if (p.invulnT > 0 && !p.downed) {
+                r.alpha = 0.18f + 0.12f * (float) Math.sin(menuAnim * 20);
+                r.draw(r.sphere, r.at(p.x, 1.1f, p.z).scale(2.2f), 0xffb0d0, 1f);
+            }
             if (p.shield <= 0 || p.downed) continue;
             r.alpha = 0.22f + 0.05f * (float) Math.sin(menuAnim * 8);
             r.draw(r.sphere, r.at(p.x, 1.1f, p.z).scale(2.5f), p.champ.shieldColor(), 1f);
@@ -1819,7 +2166,9 @@ public final class Game {
         base.translation(e.x, 0, e.z).rotateY(e.face).scale(sc);
         r.flash = e.flash > 0 ? 0.75f : 0;
         int col = e.kind.color;
+        if (e.kind == EnemyKind.BRUTE && e.hp < e.maxHp * 0.5f) col = mix(col, 0xd8342a, 0.45f); // öfke
         if (e.slowT > 0) col = mix(col, 0x7fd8ff, 0.4f);
+        if (e.kind == EnemyKind.BOMBER && e.windT > 0 && ((int) (e.anim * 14)) % 2 == 0) r.flash = 0.7f;
         int eye = e.elite ? 0xffd84a : 0xfff04a;
         switch (e.kind) {
             case MINION -> {
@@ -1860,6 +2209,65 @@ public final class Game {
                     r.draw(r.cyl, r.m(base).translate((float) Math.cos(a) * 0.45f, 0.15f, (float) Math.sin(a) * 0.45f).scale(0.12f, 0.3f, 0.12f), 0x2a5a2a);
                 }
             }
+            case GUARDIAN -> { // kalkanlı muhafız
+                r.draw(r.cyl, r.m(base).translate(0, 0.75f + bob, 0).scale(1.1f, 1.4f, 1.0f), col);
+                r.draw(r.sphere, r.m(base).translate(0, 1.6f + bob, 0).scale(0.75f), mix(col, 0xffffff, 0.25f));
+                r.draw(r.cube, r.m(base).translate(0, 1.62f + bob, 0.3f).scale(0.5f, 0.12f, 0.2f), 0x0a2a3a);
+                r.draw(r.sphere, r.m(base).translate(-0.14f, 1.64f + bob, 0.38f).scale(0.1f), 0x7ff9ff, 1f);
+                r.draw(r.sphere, r.m(base).translate(0.14f, 1.64f + bob, 0.38f).scale(0.1f), 0x7ff9ff, 1f);
+                r.draw(r.cube, r.m(base).translate(0, 0.95f + bob, 0.72f).scale(1.3f, 1.5f, 0.14f), mix(col, 0x000000, 0.35f));
+                r.draw(r.cube, r.m(base).translate(0, 0.95f + bob, 0.8f).scale(0.4f, 0.4f, 0.04f), 0x7ff9ff, 1f);
+                r.draw(r.cone, r.m(base).translate(0, 2.05f + bob, 0).scale(0.25f, 0.5f, 0.25f), 0x7ff9ff, 0.6f);
+            }
+            case BOMBER -> { // fitilli bomba
+                float pulse = e.windT > 0 ? 1 + 0.15f * (float) Math.abs(Math.sin(e.anim * 18)) : 1;
+                r.draw(r.sphere, r.m(base).translate(0, 0.6f + bob, 0).scale(1.05f * pulse), e.windT > 0 ? mix(col, 0xff2a1a, 0.5f) : col);
+                r.draw(r.cube, r.m(base).translate(0, 0.6f + bob, 0).scale(1.1f, 0.12f, 1.1f), 0x3a2010);
+                r.draw(r.cyl, r.m(base).translate(0, 1.2f + bob, 0).rotateZ(0.3f).scale(0.1f, 0.35f, 0.1f), 0x5a4030);
+                r.draw(r.sphere, r.m(base).translate(0.1f, 1.42f + bob, 0).scale(0.18f + 0.06f * (float) Math.sin(e.anim * 25)), 0xffd84a, 1f);
+                r.draw(r.sphere, r.m(base).translate(-0.18f, 0.72f + bob, 0.42f).scale(0.14f), 0x1a0a05);
+                r.draw(r.sphere, r.m(base).translate(0.18f, 0.72f + bob, 0.42f).scale(0.14f), 0x1a0a05);
+                r.draw(r.cube, r.m(base).translate(0, 0.45f + bob, 0.48f).scale(0.36f, 0.07f, 0.05f), 0x1a0a05);
+            }
+            case CHARGER -> { // boynuzlu hücumcu
+                float leg = e.chargeT > 0 ? (float) Math.sin(e.anim * 30) * 0.8f : (float) Math.sin(e.anim * 10) * 0.5f;
+                float lean = e.windT > 0 ? 0.25f : 0;
+                r.draw(r.cube, r.m(base).translate(0, 0.85f, -0.1f).rotateX(lean).scale(1.0f, 0.8f, 1.6f), col);
+                r.draw(r.cube, r.m(base).translate(0, 1.05f, 0.75f).rotateX(lean).scale(0.7f, 0.6f, 0.5f), mix(col, 0x000000, 0.3f));
+                r.draw(r.cone, r.m(base).translate(0, 1.2f, 1.25f).rotateX(Champion.HALF_PI).scale(0.22f, 0.8f, 0.22f), 0xf0e6d0);
+                for (int s2 = -1; s2 <= 1; s2 += 2) {
+                    r.draw(r.cone, r.m(base).translate(s2 * 0.32f, 1.4f, 0.8f).rotateZ(-s2 * 0.6f).scale(0.12f, 0.45f, 0.12f), 0xf0e6d0);
+                    r.draw(r.sphere, r.m(base).translate(s2 * 0.22f, 1.15f, 1.0f).scale(0.12f), e.windT > 0 ? 0xff2a2a : eye, 1f);
+                    r.draw(r.cyl, r.m(base).translate(s2 * 0.35f, 0.5f, 0.45f).rotateX(leg * s2).translate(0, -0.22f, 0).scale(0.18f, 0.5f, 0.18f), 0x3a1010);
+                    r.draw(r.cyl, r.m(base).translate(s2 * 0.35f, 0.5f, -0.6f).rotateX(-leg * s2).translate(0, -0.22f, 0).scale(0.18f, 0.5f, 0.18f), 0x3a1010);
+                }
+            }
+            case SPLITTER, SPLITLING -> { // bölünen jöle
+                boolean big = e.kind == EnemyKind.SPLITTER;
+                float wob = (float) Math.sin(e.anim * 5) * 0.08f;
+                float s1 = big ? 2.1f : 1.0f;
+                r.draw(r.sphere, r.m(base).translate(0, s1 * 0.5f + bob, 0).scale(s1 * (1 + wob), s1 * (0.85f - wob), s1 * (1 + wob)), col);
+                if (big) for (int k = 0; k < 3; k++) {
+                    double a2 = k * Math.PI * 2 / 3 + e.anim;
+                    r.draw(r.sphere, r.m(base).translate((float) Math.cos(a2) * 0.45f, 0.95f + bob, (float) Math.sin(a2) * 0.45f).scale(0.45f), 0xc8ff9a, 0.6f);
+                }
+                r.draw(r.sphere, r.m(base).translate(-0.18f * s1, s1 * 0.62f + bob, 0.4f * s1).scale(0.13f * s1), 0x1a2a10);
+                r.draw(r.sphere, r.m(base).translate(0.18f * s1, s1 * 0.62f + bob, 0.4f * s1).scale(0.13f * s1), 0x1a2a10);
+            }
+            case RIFTMAGE -> { // yarık büyücüsü
+                float fl = (float) Math.sin(e.anim * 3) * 0.12f;
+                r.draw(r.cone, r.m(base).translate(0, 0.85f + fl, 0).scale(1.1f, 1.7f, 1.1f), col);
+                r.draw(r.sphere, r.m(base).translate(0, 1.85f + fl, 0).scale(0.6f), mix(col, 0x000000, 0.5f));
+                r.draw(r.cone, r.m(base).translate(0, 2.25f + fl, -0.08f).rotateX(-0.3f).scale(0.6f, 0.6f, 0.6f), mix(col, 0x000000, 0.35f));
+                r.draw(r.sphere, r.m(base).translate(-0.12f, 1.88f + fl, 0.24f).scale(0.09f), 0xff7ff0, 1f);
+                r.draw(r.sphere, r.m(base).translate(0.12f, 1.88f + fl, 0.24f).scale(0.09f), 0xff7ff0, 1f);
+                r.draw(r.cyl, r.m(base).translate(0.5f, 1.2f + fl, 0.25f).scale(0.06f, 1.8f, 0.06f), 0x2a1030);
+                r.draw(r.sphere, r.m(base).translate(0.5f, 2.15f + fl, 0.25f).scale(0.3f + 0.05f * (float) Math.sin(e.anim * 6)), 0xd04aff, 1f);
+                for (int k = 0; k < 3; k++) {
+                    double a2 = e.anim * 2 + k * Math.PI * 2 / 3;
+                    r.draw(r.cube, r.m(base).translate((float) Math.cos(a2) * 0.9f, 1.4f + fl, (float) Math.sin(a2) * 0.9f).rotateY((float) a2).scale(0.15f), 0xb04aff, 1f);
+                }
+            }
             case BOSS -> {
                 float arm = (float) Math.sin(e.anim * 2) * 0.5f;
                 boolean wind = e.windT > 0;
@@ -1879,7 +2287,13 @@ public final class Game {
             }
         }
         if (e.elite) {
-            float top = e.kind == EnemyKind.BRUTE ? 2.4f : 1.5f;
+            float top = switch (e.kind) {
+                case BRUTE -> 2.4f;
+                case SPLITTER -> 2.3f;
+                case GUARDIAN, RIFTMAGE -> 2.1f;
+                case CHARGER -> 1.8f;
+                default -> 1.5f;
+            };
             r.draw(r.cyl, r.m(base).translate(0, top + bob, 0).scale(0.7f, 0.2f, 0.7f), 0xffd84a, 0.6f);
             for (int i = 0; i < 5; i++) {
                 double a = i * Math.PI * 2 / 5;
@@ -1894,6 +2308,9 @@ public final class Game {
         if (e.markT > 0) {
             r.draw(r.sphere, r.at(e.x, e.radius * 2 + 1.0f + (float) Math.sin(e.anim * 6) * 0.1f, e.z).scale(0.3f), 0xffe08a, 1f);
         }
+        float my = e.radius * 2 + 1.5f;
+        if (e.markA > 0) r.draw(r.cube, r.at(e.x - 0.25f, my, e.z).rotateY(e.anim * 4).rotateX(0.785f).scale(0.28f), 0xff2a4a, 1f);
+        if (e.markB > 0) r.draw(r.cube, r.at(e.x + 0.25f, my, e.z).rotateY(-e.anim * 4).rotateX(0.785f).scale(0.28f), 0x4a2a6a, 1f);
     }
 
     static int mix(int a, int b, float t) {
@@ -1957,12 +2374,12 @@ public final class Game {
             ui.text(KEYS[i], px + 8, y + 2, 22, 0xff101624);
             ui.textS(c.abil[i], px + 42, y + 3, 19, 0xffffffff);
             y += 32;
-            for (String line : ui.wrap(c.abilDesc[i], pw - 42, 15)) { ui.text(line, px + 42, y, 15, 0xffaab4c8); y += 20; }
-            y += 6;
+            for (String line : ui.wrap(c.abilDesc[i], pw - 42, 14)) { ui.text(line, px + 42, y, 14, 0xffaab4c8); y += 18; }
+            y += 4;
         }
         ui.text(String.format("Can: %.0f   Hız: %.1f", c.baseHp, c.baseSpeed), px, y + 2, 16, 0xff8fa0bc);
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < NCHAMP; i++) {
             float[] rc = tabRect(i);
             boolean sel = i == menuSel, hov = inside(rc);
             int col = 0xff000000 | previews[i].color;
@@ -1978,7 +2395,7 @@ public final class Game {
             ui.frame(rc[0], rc[1], rc[2], rc[3], 2, i == 0 ? 0xffff4fa3 : 0xff7fe0ff);
             ui.textC(modes[i], rc[0] + rc[2] / 2, rc[1] + 13, 20, 0xffffffff);
         }
-        ui.textC("← → / A D: şampiyon seç", W / 2, H - 52, 16, 0x90ffffff);
+        ui.textC("← → / A D / 1-4: şampiyon seç", W / 2, H - 52, 16, 0x90ffffff);
     }
 
     private void renderLobbyUi() {
@@ -2071,7 +2488,7 @@ public final class Game {
         }
         for (Enemy e : enemies) {
             if (e.dead || e.kind == EnemyKind.BOSS || e.hp >= e.maxHp) continue;
-            if (!e.elite && e.kind != EnemyKind.BRUTE && e.kind != EnemyKind.SPITTER) continue;
+            if (!e.elite && (e.kind == EnemyKind.MINION || e.kind == EnemyKind.RUNNER || e.kind == EnemyKind.BOMBER || e.kind == EnemyKind.SPLITLING)) continue;
             float[] s = project(e.x, e.radius * 2.2f + 1.0f, e.z);
             if (s == null) continue;
             float w = e.elite ? 70 : 44;
@@ -2175,7 +2592,9 @@ public final class Game {
             Upgrade u = p.upIndex.get(en.getKey());
             if (u == null) continue;
             ui.rect(14, y + 3, 10, 10, u.color);
-            ui.textS(u.name + "  " + en.getValue(), 30, y, 15, 0xffd8dee8);
+            boolean mx = en.getValue() >= u.max && u.max < 999;
+            String label = mx ? "★ " + (u.evoName != null ? u.evoName : u.name + " MAX") : u.name + "  " + en.getValue();
+            ui.textS(label, 30, y, 15, mx ? 0xffffd84a : 0xffd8dee8);
             y += 21;
         }
         if (p.downed && state == State.PLAY) {
@@ -2202,10 +2621,11 @@ public final class Game {
             }
             return;
         }
-        ui.textC("Bir güçlendirme seç  (1 / 2 / 3 veya tıkla)", W / 2, H * 0.17f + 66, 20, 0xffd0d6e0);
-        for (int i = 0; i < p.choices.size(); i++) {
+        int nc = p.choices.size();
+        ui.textC("Bir güçlendirme seç  (" + (nc > 3 ? "1-4" : "1 / 2 / 3") + " veya tıkla)", W / 2, H * 0.17f + 66, 20, 0xffd0d6e0);
+        for (int i = 0; i < nc; i++) {
             Upgrade u = p.choices.get(i);
-            float[] rc = cardRect(i);
+            float[] rc = cardRect(i, nc);
             boolean hov = inside(rc);
             ui.rect(rc[0], rc[1], rc[2], rc[3], hov ? 0xf62a3350 : 0xf01a2030);
             ui.rect(rc[0], rc[1], rc[2], 8, u.color);
@@ -2213,10 +2633,18 @@ public final class Game {
             ui.textS((i + 1) + "", rc[0] + 14, rc[1] + 18, 30, 0x90ffffff);
             ui.textS(u.name, rc[0] + 48, rc[1] + 22, 26, u.color);
             int cur = p.lvl(u.id);
-            String lv = u.max > 999 ? "" : (cur == 0 ? "YENİ!" : "Seviye " + cur + " → " + (cur + 1));
-            ui.text(lv, rc[0] + 48, rc[1] + 56, 16, cur == 0 ? 0xff7fe0ff : 0xffa0a8b8);
-            float y = rc[1] + 92;
-            for (String line : ui.wrap(u.desc, rc[2] - 40, 17)) { ui.text(line, rc[0] + 20, y, 17, 0xffe8ecf4); y += 24; }
+            boolean toMax = u.max < 999 && cur + 1 >= u.max;
+            String lv = u.max > 999 ? "" : (cur == 0 && !toMax ? "YENİ!" : "Seviye " + cur + " → " + (toMax ? "MAX" : String.valueOf(cur + 1)));
+            ui.text(lv, rc[0] + 48, rc[1] + 56, 16, toMax ? 0xffffd84a : (cur == 0 ? 0xff7fe0ff : 0xffa0a8b8));
+            float y = rc[1] + 88;
+            for (String line : ui.wrap(u.desc, rc[2] - 40, 16)) { ui.text(line, rc[0] + 20, y, 16, 0xffe8ecf4); y += 22; }
+            String bonus = u.evoName != null ? "EVRİM → " + u.evoName + ": " + u.evoDesc : (u.maxDesc != null ? "MAX ödülü — " + u.maxDesc : null);
+            if (bonus != null) {
+                y += 6;
+                int bc = toMax ? 0xffffd84a : 0x90ffd84a;
+                for (String line : ui.wrap(bonus, rc[2] - 40, 14)) { ui.text(line, rc[0] + 20, y, 14, bc); y += 19; }
+            }
+            if (toMax) ui.frame(rc[0] + 3, rc[1] + 3, rc[2] - 6, rc[3] - 6, 1, 0x80ffd84a);
         }
     }
 

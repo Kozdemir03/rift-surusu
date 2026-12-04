@@ -10,4 +10,7 @@ final class Projectile {
     int pierce, color;
     boolean enemy, dead, mark;
     HashSet<Enemy> hit;
+    boolean returning;    // bumerang geri dönüyor
+    boolean split, child; // Lumina evrimi: çarpınca bölünür
+    boolean cluster;      // Kıvılcım evrimi: patlayınca mini roketler
 }

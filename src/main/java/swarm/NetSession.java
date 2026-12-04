@@ -18,7 +18,7 @@ import java.util.function.BiConsumer;
  */
 final class NetSession {
     static final short MAGIC = 0x5253; // "RS"
-    static final byte VER = 2;
+    static final byte VER = 3;
     static final byte T_PUNCH = 1, T_HELLO = 2, T_WELCOME = 3, T_INPUT = 4, T_HEAD = 5, T_CHUNK = 6, T_EVENTS = 7, T_BYE = 8;
     static final int MTU = 1200, CATS = 8;
     static final int C_ENEMY = 0, C_PROJ = 1, C_ORB = 2, C_TRAP = 3, C_ZONE = 4, C_BEAM = 5, C_TELE = 6, C_SWORD = 7;
@@ -199,7 +199,7 @@ final class NetSession {
                     pe.id = id;
                     pe.token = srng.nextInt();
                     peers.add(pe);
-                    g.players.add(g.makePlayer(id, Math.min(2, champ), false));
+                    g.players.add(g.makePlayer(id, Math.min(Game.NCHAMP - 1, champ), false));
                     g.players.sort(Comparator.comparingInt(q -> q.id));
                     g.banner("P" + (id + 1) + " katıldı!", 2f, 0xff7fe0ff);
                     status = peers.size() + " oyuncu bağlı. ENTER (kutu boşken) ile başlat.";
@@ -421,7 +421,7 @@ final class NetSession {
             o.putShort((short) Math.ceil(Math.max(0, p.hp)));
             o.putShort((short) Math.ceil(p.maxHp));
             o.putShort((short) Math.ceil(p.shield));
-            o.put((byte) ((p.moving ? 1 : 0) | (p.downed ? 2 : 0) | (p.hurtFlash > 0 ? 4 : 0)));
+            o.put((byte) ((p.moving ? 1 : 0) | (p.downed ? 2 : 0) | (p.hurtFlash > 0 ? 4 : 0) | (p.invulnT > 0 ? 8 : 0)));
             o.put(frac(p.reviveT / Game.REVIVE_TIME));
             o.putShort((short) Math.round(p.moveSpeed() * 100));
             Peer pp = peerById(p.id);
@@ -464,7 +464,8 @@ final class NetSession {
             ang(o, e.face);
             o.put(frac(e.hp / e.maxHp));
             o.put((byte) ((e.flash > 0 ? 1 : 0) | (e.slowT > 0 ? 2 : 0) | (e.rootT > 0 ? 4 : 0)
-                    | (e.markT > 0 ? 8 : 0) | (e.windT > 0 ? 16 : 0) | (e.chargeT > 0 ? 32 : 0)));
+                    | (e.markT > 0 ? 8 : 0) | (e.windT > 0 ? 16 : 0) | (e.chargeT > 0 ? 32 : 0)
+                    | (e.markA > 0 ? 64 : 0) | (e.markB > 0 ? 128 : 0)));
         });
         ArrayList<Projectile> pl = new ArrayList<>();
         for (Projectile p : g.projectiles) if (!p.dead && near(p.x, p.z, cx, cz)) pl.add(p);
@@ -658,7 +659,7 @@ final class NetSession {
         int np = b.get() & 0xff;
         HashSet<Integer> seen = new HashSet<>();
         for (int k = 0; k < np; k++) {
-            int id = b.get(), champ = Math.max(0, Math.min(2, b.get()));
+            int id = b.get(), champ = Math.max(0, Math.min(Game.NCHAMP - 1, b.get()));
             float x = pos(b), z = pos(b), face = ang(b);
             float hp = b.getShort(), maxHp = b.getShort(), shield = b.getShort();
             int fl = b.get();
@@ -683,6 +684,7 @@ final class NetSession {
             p.downed = (fl & 2) != 0;
             p.reviveT = rev * Game.REVIVE_TIME;
             if ((fl & 4) != 0) p.hurtFlash = 0.12f;
+            p.invulnT = (fl & 8) != 0 ? 0.2f : 0;
             p.face = face;
             if (!p.local) {
                 p.netX = x;
@@ -802,6 +804,8 @@ final class NetSession {
                         e.markT = (fl & 8) != 0 ? 1 : 0;
                         e.windT = (fl & 16) != 0 ? 1 : 0;
                         e.chargeT = (fl & 32) != 0 ? 1 : 0;
+                        e.markA = (fl & 64) != 0 ? 1 : 0;
+                        e.markB = (fl & 128) != 0 ? 1 : 0;
                         e.atkCd = 1;
                         keep.add(id);
                     }
@@ -963,6 +967,11 @@ final class NetSession {
             case ORB -> 0xfff1a8;
             case BIND -> 0x9ff0ff;
             case SPIT -> 0x8cff5a;
+            case FAN -> 0xc8243a;
+            case BOOMERANG -> 0xe8e0c0;
+            case LANCE -> 0x7ff9e0;
+            case SWORDWAVE -> 0xffe08a;
+            case MINIROCKET -> 0x2fb39a;
         };
     }
 

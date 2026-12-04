@@ -12,5 +12,7 @@ final class Enemy {
     float flash, slowT, slow, rootT, markT, atkCd, anim, bladeCd, kx, kz, spawnT;
     // boss
     float bossT = 3f, chargeT, cdx, cdz, windT;
+    float fuse;           // Bombacı fitili / Hücumcu hazırlığı
+    float markA, markB;   // Rüzgârgül: kızıl ve kara mühür
     int bossPhase;
 }

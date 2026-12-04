@@ -64,6 +64,7 @@ ayarlarında UDP 27015'i elle yönlendirmek. Aynı evdeyseniz lobideki "Yerel a�
 - Tecrübe ve seviye takımca paylaşılır; seviye atlayınca **herkes kendi kartını seçer**, herkes seçene kadar oyun durur.
 - Canı biten oyuncu **düşer**; bir takım arkadaşı yanında 3 sn durursa %40 canla kalkar. Herkes düşerse oyun biter.
 - Oyuncu sayısı arttıkça düşmanlar daha sık gelir ve daha dayanıklı olur.
+- Herkes **aynı sürümü** kullanmalı (eski sürümle odaya girilemez).
 - Oyunu host hesaplar. Diğer oyuncular kendi hareketlerini anında görür (tahmin), kalan her şey host'tan gelir.
   Saniyede ~20 güncelleme, oyuncu başına kabaca 20–40 KB/sn.
 
@@ -75,7 +76,7 @@ ayarlarında UDP 27015'i elle yönlendirmek. Aynı evdeyseniz lobideki "Yerel a�
 | Temel saldırı | Otomatik (en yakın düşmana) |
 | Sol tık basılı | Temel saldırıyı fareye doğrult |
 | Q E R F | Yetenekler (fare yönüne/noktasına) |
-| 1 / 2 / 3 veya tık | Seviye atlayınca güçlendirme seç |
+| 1 / 2 / 3 (/ 4) veya tık | Seviye atlayınca güçlendirme seç |
 | ESC | Tek oyuncuda duraklat, co-op'ta menü (oyun arkada devam eder) |
 
 ## Şampiyonlar
@@ -87,16 +88,49 @@ ayarlarında UDP 27015'i elle yönlendirmek. Aynı evdeyseniz lobideki "Yerel a�
 - **F Süper Mega Ölüm Roketi:** Uzağa gittikçe güçlenen dev roket
 - **Pasif Coşku!:** Belli sayıda öldürmede / elit öldürünce büyük hız patlaması
 
-**Demir Muhafız** (Garen benzeri) — dev kılıçlı tank: güçlendirilmiş darbe, kalkan, dönen Yargı, gökten düşen infaz kılıcı.
+- Evrimler: **Ölüm Çanı** (minigun hep tam hızda, +1 mermi, delici) • **Balık Sürüsü** (roketler mini roketlere bölünür)
 
-**Lumina** (Lux benzeri) — ışık büyücüsü: bağlayıcı küre, kalkan, yavaşlatan/patlayan alan, devasa lazer. Yetenekler düşmanı işaretler, işaretliye temel saldırı ekstra patlar.
+**Demir Muhafız** (Garen benzeri) — dev kılıçlı tank (220 can, %12 temel zırh, yüksek hasar): güçlendirilmiş darbe, kalkan, dönen Yargı, gökten düşen infaz kılıcı.
+- Evrimler: **Ebedi Yargı** (Yargı düşmanı içine çeker, daha uzun/güçlü) • **Kral Kılıcı** (vuruşlar kılıç dalgası fırlatır)
+
+**Lumina** (Lux benzeri) — hızlı ışık büyücüsü: **Q Işık Novası** (etrafındakileri iter, yavaşlatır, işaretler — sürü temizleyici/kaçış), kalkan, yavaşlatan/patlayan alan, devasa lazer. İşaretliye temel saldırı ekstra patlar.
+- Evrimler: **Süpernova** (kökler + iki yankı dalgası) • **Prizma Fırtınası** (küreler bölünür) • **Güneş Alanı** (alan uzun süre yakar)
+
+**Rüzgârgül** (yeni, çift yelpazeli suikastçı) — hızlı, canı Lumina ile Demir Muhafız arası. Yetenekler bekleme süresi yerine **enerji** harcar (4 yük; Odak/CDR yenilenmeyi hızlandırır).
+- **Q Yelpaze Savuruşu:** koni hasar, kısa süre sonra 2x hasarlı ikinci vuruş
+- **E İki Aşamalı Atılma:** 1.5 sn içinde ikinci atılma bedava
+- **R Kızıl Girdap:** etrafında dönerek alan hasarı
+- **F Ölüm Dansı:** kısa süre hasar almaz, etrafa ardışık vuruşlar
+- Vuruşlar **kızıl işaret** bırakır; dolan işaret düşmanı kilitleyip patlar
+- Evrimler: **Tam Çember** (yelpaze 360°) • **Üçlü Adım** (3 atılma, öldürünce iade) • **Kombo Ustası** (R/F maliyeti yarıya) • **Kızıl Kıyamet** (dev işaret patlamaları)
+
+## Yükseltmeler ve Evrim
+
+- Her yükseltmenin bir **MAX** seviyesi var; kartta "Seviye 4 → MAX" yazar. MAX olunca ekstra bir ödül açılır
+  (ör. Güç → kritikler patlar, Dayanıklılık → İkinci Şans, Bilgelik → 4 kart seçeneği).
+- Silahlar ve şampiyon yetenekleri MAX'ta **evrimleşir** (★ ile gösterilir).
+- Genel silahlar: Dönen Kılıçlar, Şimşek Zinciri, Buz Halkası, Hilal Bıçağı, Meteor, Ruh Mızrağı, Diken Zırhı (en fazla 4 tanesi taşınır).
+- Sahip olduğun yükseltmeler kartlarda daha sık çıkar, böylece 15 dakikada birkaç evrime ulaşılır.
 
 ## Oyun akışı
 
-- Düşmanlar zamanla çoğalır ve güçlenir: minyon, koşucu, iri dev, tükürücü.
+- Düşmanlar zamanla çoğalır ve güçlenir. Yeni tür gelince ekranda uyarısı çıkar:
+
+| Dakika | Düşman | Davranış |
+|---|---|---|
+| 0:00 | Minyon | Temel sürü |
+| 0:35 | Koşucu | Hızlı, kırılgan |
+| 1:20 | İri Dev | Yakındaysan yere vurur, canı azalınca öfkelenir |
+| 2:00 | Tükürücü | Uzaktan mermi |
+| 3:30 | Muhafız | Yanındakiler %50 az hasar alır |
+| 5:00 | Bombacı | Yanına gelince fitil yakar ve patlar |
+| 7:00 | Hücumcu | Kırmızı çizgiyle hücum yolunu gösterir |
+| 9:00 | Bölünen | Ölünce 3 yavruya bölünür |
+| 11:00 | Yarık Büyücüsü | Ayağının altına yarık açar, minyon çağırır |
+
 - Her dakika **elit** düşman (taçlı, sarı) gelir; tecrübe yağmuru, can ve mıknatıs düşürür.
 - Belli aralıklarla etrafınızı saran **sürü dalgaları**.
-- **8:00**'de **Void Titanı** uyanır: her oyuncuya yere çarpma, minyon çağırma + mermi halkası, hücum. Onu yenin → zafer.
+- **15:00**'te **Void Titanı** uyanır: her oyuncuya yere çarpma, minyon çağırma + mermi halkası, hücum. Onu yenin → zafer.
 
 ## Güvenlik
 
@@ -131,7 +165,8 @@ Bilmen gerekenler:
 | `Net` | UDP soket, STUN (genel adres keşfi), oda kodu |
 | `Upnp` | Modemde otomatik port açma/kapama (UPnP IGD), CGNAT tespiti |
 | `NetSession` | Co-op protokolü: lobi, girdi, dünya durumu, efekt olayları, istemci tahmini |
-| `Champion` + `Kivilcim`, `DemirMuhafiz`, `Lumina` | Şampiyon kitleri, 3D modeller, ağ görsel durumu |
+| `Champion` + `Kivilcim`, `DemirMuhafiz`, `Lumina`, `Ruzgargul` | Şampiyon kitleri, 3D modeller, ağ görsel durumu |
+| `Weapons`, `Upgrade` | Genel silahlar, yükseltme havuzu, MAX ödülleri ve evrimler |
 | `Player` | Oyuncu istatistikleri, girdi, yükseltmeler |
 | `Renderer`, `Shader`, `Mesh`, `MeshFactory` | Işıklandırmalı 3D çizim, prosedürel meshler |
 | `UI`, `Font` | 2D arayüz, Türkçe destekli font atlası |

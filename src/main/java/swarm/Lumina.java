@@ -10,24 +10,25 @@ import java.util.List;
 final class Lumina extends Champion {
     static final int WHITE = 0xf3f1ea, GOLD = 0xe8c25a, BLUE = 0x4a78d8, HAIR = 0xf2d27a, SKIN = 0xf4d6c6, LIGHT = 0xfff1a8;
 
-    float orbDmg = 20, illum = 30, rootDur = 2f, zoneR = 3.5f, zoneDmg = 75, beamW = 2.6f, beamDmg = 320, castAnim;
-    int bindTargets = 2;
+    float orbDmg = 20, illum = 30, zoneR = 3.5f, zoneDmg = 75, beamW = 2.6f, beamDmg = 320, castAnim;
+    float novaR = 5f, novaDmg = 60;
 
     Lumina() {
         super("Lumina", "Işığın Kızı",
                 "Uzaktan savaşan ışık büyücüsü. Yetenekleri düşmanları işaretler; işaretli düşmana temel saldırı ekstra patlar.",
                 0xfff1a8);
-        abil[0] = "Işık Bağı";
-        abilDesc[0] = "İlk 2 düşmanı delip geçen ve onları köklendiren ışık küresi.";
+        abil[0] = "Işık Novası";
+        abilDesc[0] = "Etrafında ışık patlaması: yakındaki düşmanları hasar vererek uzağa iter, 2 sn %50 yavaşlatır ve işaretler. Peşine takılan sürüden kurtulmak için.";
         abil[1] = "Prizma Kalkanı";
         abilDesc[1] = "Seni koruyan ışık kalkanı.";
         abil[2] = "Parlak Alan";
         abilDesc[2] = "Fare noktasında yavaşlatan ışık alanı; kısa süre sonra patlar.";
         abil[3] = "Son Kıvılcım";
         abilDesc[3] = "Fare yönüne, yoldaki her şeyi yakan devasa ışık lazeri.";
-        cdMax[0] = 7f; cdMax[1] = 12f; cdMax[2] = 8f; cdMax[3] = 26f;
+        cdMax[0] = 6f; cdMax[1] = 12f; cdMax[2] = 8f; cdMax[3] = 26f;
         baseHp = 90;
-        baseSpeed = 6.5f;
+        baseSpeed = 7.3f;
+        passive = "Aydınlatma: yetenekler düşmanı işaretler; işaretli düşmana temel saldırı ekstra hasar verir.";
     }
 
     @Override
@@ -42,6 +43,7 @@ final class Lumina extends Champion {
                     float[] d = dir(dx, dz, spreadOffset(i, 0.16f));
                     Projectile pr = g.shoot(me, ProjKind.ORB, p.x, p.z, d[0], d[1], 19, orbDmg, 16, 0.4f, LIGHT);
                     pr.markBonus = illum;
+                    pr.split = me.maxed("l_orb");
                     pr.y = 1.3f;
                 }
                 castAnim = 0.2f;
@@ -56,13 +58,11 @@ final class Lumina extends Champion {
         float dx = p.mouseX - p.x, dz = p.mouseZ - p.z;
         switch (slot) {
             case 0 -> {
-                p.face = (float) Math.atan2(dx, dz);
-                p.faceLock = 0.4f;
-                Projectile pr = g.shoot(me, ProjKind.BIND, p.x, p.z, dx, dz, 24, 55, 18, 0.6f, 0x9ff0ff);
-                pr.pierce = bindTargets - 1;
-                pr.root = rootDur;
-                pr.mark = true;
-                pr.y = 1.2f;
+                nova(g, 1f);
+                if (me.maxed("l_nova")) { // Süpernova: iki yankı daha
+                    g.later(0.35f, () -> nova(g, 0.7f));
+                    g.later(0.7f, () -> nova(g, 0.5f));
+                }
                 castAnim = 0.3f;
                 return true;
             }
@@ -79,8 +79,10 @@ final class Lumina extends Champion {
                 zn.x = p.tx;
                 zn.z = p.tz;
                 zn.radius = zoneR * p.area;
-                zn.life = zn.max = 2.0f;
+                zn.life = zn.max = me.maxed("l_zone") ? 4f : 2f;
                 zn.slow = 0.5f;
+                zn.owner = me;
+                if (me.maxed("l_zone")) zn.dps = zoneDmg * 0.5f; // Güneş Alanı
                 zn.color = LIGHT;
                 final float zx = zn.x, zz = zn.z, zr = zn.radius;
                 zn.onEnd = () -> {
@@ -116,6 +118,21 @@ final class Lumina extends Champion {
         return false;
     }
 
+    private void nova(Game g, float k) {
+        if (me.downed) return;
+        float rad = novaR * me.area;
+        boolean evo = me.maxed("l_nova");
+        g.aoe(me, me.x, me.z, rad, novaDmg * k, e -> {
+            g.knock(e, me.x, me.z, 14);
+            e.slow = Math.max(e.slow, 0.5f);
+            e.slowT = Math.max(e.slowT, 2f);
+            e.markT = 4f;
+            if (evo) e.rootT = Math.max(e.rootT, 1f);
+        });
+        g.ringFx(me.x, me.z, 0.5f, rad, 0.4f, LIGHT);
+        g.burst(me.x, 1.2f, me.z, 14, LIGHT, 5);
+    }
+
     @Override
     int shieldColor() { return 0xffb0e0; }
 
@@ -134,9 +151,12 @@ final class Lumina extends Champion {
     @Override
     List<Upgrade> special() {
         return List.of(
-                new Upgrade("l_orb", "Prizmatik Kırılma", "Işık küresi hasarı +%25.", 3, 0xfffff1a8, g -> orbDmg *= 1.25f),
-                new Upgrade("l_bind", "Güçlü Bağ", "Işık Bağı +2 hedefi deler, kök süresi +0.5 sn.", 2, 0xff9ff0ff, g -> { bindTargets += 2; rootDur += 0.5f; }),
-                new Upgrade("l_zone", "Parlayan Alan", "Parlak Alan +%25 büyük ve +%30 hasarlı.", 3, 0xffe8c25a, g -> { zoneR *= 1.25f; zoneDmg *= 1.3f; }),
+                new Upgrade("l_orb", "Prizmatik Kırılma", "Işık küresi hasarı +%20.", 5, 0xfffff1a8, g -> orbDmg *= 1.2f)
+                        .evo("Prizma Fırtınası", "Işık küreleri çarpınca 3 küçük küreye bölünür."),
+                new Upgrade("l_nova", "Parlak Nova", "Işık Novası alanı +%12, hasarı +%25.", 5, 0xff9ff0ff, g -> { novaR *= 1.12f; novaDmg *= 1.25f; })
+                        .evo("Süpernova", "Nova iki kez daha yankılanır ve vurduğunu 1 sn sabitler."),
+                new Upgrade("l_zone", "Parlayan Alan", "Parlak Alan +%15 büyük ve +%25 hasarlı.", 5, 0xffe8c25a, g -> { zoneR *= 1.15f; zoneDmg *= 1.25f; })
+                        .evo("Güneş Alanı", "Alan 2 kat uzun sürer ve içindekileri sürekli yakar."),
                 new Upgrade("l_ult", "Final Işını", "Son Kıvılcım bekleme -%25, genişlik +%30.", 3, 0xffffffff, g -> { cdMax[3] *= 0.75f; beamW *= 1.3f; beamDmg *= 1.15f; }),
                 new Upgrade("l_illum", "Aydınlanma", "İşaretli düşmana bonus hasar +%60.", 2, 0xffffe08a, g -> illum *= 1.6f)
         );
