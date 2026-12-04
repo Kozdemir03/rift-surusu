@@ -35,3 +35,10 @@ target/
 paketle/build/
 paketle/*.zip
 paketle/*.dmg
+
+### Derleme çıktıları & IDE ###
+*.class
+.idea/
+*.iml
+*.iws
+*.ipr
